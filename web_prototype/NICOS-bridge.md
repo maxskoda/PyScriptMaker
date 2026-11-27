@@ -1,0 +1,57 @@
+# Test the INTER Script Server connection
+
+The test reads NICOS status and the number of pending requests. It never queues a script. Start IBEX Script Server on NDXINTER first. NICOS should be available there on IPv4 loopback port 1301.
+
+## Local test from the NDXINTER desktop
+
+Start the IBEX Script Server, then open PowerShell in the folder containing all four program files. Use the full path to the Python interpreter from PyDev if Python is missing from the PowerShell PATH. That environment needs `pyzmq`.
+
+Set `PYSCRIPTMAKER_NICOS_USER` and `PYSCRIPTMAKER_NICOS_PASSWORD` in that PowerShell session using the credentials from the earlier local connection test. Then run:
+
+```powershell
+& $python -B .\server.py --port 8765 --nicos-local
+```
+
+Open `http://127.0.0.1:8765` in the browser on the NDXINTER desktop and click **Test NICOS connection**. This mode uses loopback for both the editor and NICOS and requires neither a bridge token nor PEM files. Keep `nicos_bridge.py` beside `server.py`; the editor imports its NICOS client locally.
+
+After connecting, click **Queue two test messages** to submit two print-only requests. Check the IBEX Script Server output for the matching test ID and the messages marked 1/2 and 2/2. This test does not alter instrument settings.
+
+## Run a plan from NDXINTER
+
+Keep `nicos_playback.py` beside the other program files. Start with `--nicos-local` to enable the buttons in **NICOS playback**. The local NICOS event port immediately follows its command port (normally TCP 1302 if the command port is 1301).
+
+- **Play** snapshots the current plan and sends each action as a named Python request. The next row is held until NICOS confirms completion of the dispatched row and has an idle, empty queue. A SampleLoop stays in a single request.
+- **Pause** lets the dispatched row finish, then holds the remaining rows. **Play (resume)** continues the same snapshot.
+- **Stop** lets the dispatched row finish and cancels rows held by PyScriptMaker. It does not send the global NICOS stop command.
+- **Rewind** clears the run display after playback ends. A subsequent Play starts the current editor plan from row 1.
+- **Run rows** shows the snapshot, row state and NICOS request IDs. Remaining time combines the active row's NICOS estimate when available with estimates for later rows.
+
+Playback advances only after the NICOS completion event. A failed or unconfirmed row stops further dispatch. Check IBEX output before deciding to rewind and run again. Refreshing the browser retains playback while the Python server is running. Closing or restarting that server stops further dispatch; a row already accepted by NICOS can still execute.
+
+## Remote test from NDLINTER1
+
+## NDXINTER
+
+1. Use an approved Python installation with `pyzmq`. The bridge uses a TLS certificate with the hostname that NDLINTER1 will connect to, such as NDXINTER or its full DNS name.
+2. In the bridge process environment, set `PYSCRIPTMAKER_NICOS_USER` and `PYSCRIPTMAKER_NICOS_PASSWORD` to the approved NICOS credentials. Set `PYSCRIPTMAKER_BRIDGE_TOKEN` to a shared, randomly generated URL-safe token of at least 32 characters. Use a trusted channel to provision the token on NDLINTER1.
+3. Run the command from the folder containing the downloaded files. Replace the binding address and certificate paths. The bridge defaults to loopback when you omit `--host`.
+
+```powershell
+python -B nicos_bridge.py --host "<NDXINTER interface IPv4>" --port 8767 --cert "C:\path\bridge-cert.pem" --key "C:\path\bridge-key.pem"
+```
+
+Allow NDLINTER1 to reach TCP 8767 through the approved firewall configuration. NICOS ports 1301 and 1302 stay on loopback.
+
+## NDLINTER1
+
+Set `PYSCRIPTMAKER_BRIDGE_TOKEN` in the editor server's environment to the same token. The NICOS credentials and TLS private key stay on NDXINTER. Run the editor from the downloaded folder:
+
+```powershell
+python -B server.py --port 8765 --nicos-bridge "https://NDXINTER:8767" --nicos-ca "C:\path\issuer-ca.pem"
+```
+
+Use the hostname from the bridge certificate. Omit `--nicos-ca` if the certificate chain is already trusted by the Python installation on NDLINTER1.
+
+Open `http://127.0.0.1:8765` on NDLINTER1 and click **Test NICOS connection**. Compare the reported mode and pending count with the IBEX Script Server view on NDXINTER. An idle, empty queue should read **Idle · 0 pending**. The editor reports distinct errors for an untrusted certificate, a rejected bridge token, and an unresponsive or incompatible NICOS daemon.
+
+The bridge expects the protocol 23 JSON banner and the loopback login method observed in the INTER test. It returns status, version, mode, and pending count. A successful connection test verifies the queue connection. Instrument control is a separate test.

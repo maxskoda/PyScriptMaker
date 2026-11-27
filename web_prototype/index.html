@@ -1,0 +1,1975 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyScriptMaker · Reflectometry</title>
+<style>
+:root { color-scheme: light; font: 13px/1.35 system-ui, sans-serif; color: #172f35; background: #edf3f2; }
+* { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+header, .toolbar, .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+header { padding: 8px 16px; gap: 16px; background: #102f35; color: white; }
+h1 { margin-right: auto; font-size: 19px; }
+h2 { font-size: 14px; }
+main { max-width: 1440px; margin: auto; padding: 12px; }
+section, details { background: white; border: 1px solid #bbcfc9; margin-top: 8px; }
+.toolbar { padding: 5px 8px; background: #e2eeeb; min-height: 34px; }
+.toolbar h2 { margin-right: auto; }
+.settings { padding: 0; background: transparent; gap: 10px; }
+#current { width: 135px; }
+#estimate { margin-left: auto; font-weight: 700; }
+#estimate small { margin-left: 6px; font-weight: 400; }
+#nicos-playback > p, #playback-rows { margin: 6px 8px; }
+#playback-rows { padding-inline-start: 26px; }
+#playback-rows .current { font-weight: 700; }
+#ibex-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+#ibex-controls[hidden] { display: none; }
+#ibex-path { width: min(390px, 65vw); }
+#ibex-controls label { display: inline-flex; gap: 4px; align-items: center; }
+button, input, select { font: inherit; color: inherit; min-height: 24px; border: 1px solid #aac2bd; border-radius: 3px; padding: 2px 6px; background: white; }
+button { cursor: pointer; white-space: nowrap; }
+header button { color: #173c36; }
+#theme-switch { display: inline-flex; align-items: center; gap: 6px; border-radius: 20px; padding-inline: 9px; }
+#theme-switch::after { content: ""; width: 18px; height: 10px; border: 1px solid currentColor; border-radius: 9px; background: radial-gradient(circle at 5px 50%, currentColor 2.5px, transparent 3px); }
+#theme-switch[aria-checked="true"]::after { background: radial-gradient(circle at 13px 50%, currentColor 2.5px, transparent 3px); }
+button:hover:not(:disabled) { background: #d7e9e5; color: #173c36; }
+button:disabled { opacity: .45; cursor: default; }
+.primary { color: white; background: #086b60; border-color: #086b60; }
+.viewport { overflow: auto; max-height: 48vh; }
+.samples-viewport { max-height: 30vh; }
+.reference-tables { display: grid; align-items: start; grid-template-columns: minmax(0, var(--sample-share, 74fr)) 10px minmax(0, var(--contrast-share, 26fr)); }
+.table-divider { align-self: stretch; margin-top: 8px; cursor: col-resize; touch-action: none; position: relative; }
+.table-divider::after { content: ''; position: absolute; inset: 40% 4px; border-left: 2px solid #aac2bd; }
+.table-divider:hover::after, .table-divider:focus-visible::after { border-color: #087768; }
+@media (max-width: 760px) {
+  .reference-tables { grid-template-columns: minmax(0, 1fr); }
+  .table-divider { display: none; }
+}
+#contrasts input { width: 100%; min-width: 76px; }
+table { width: 100%; border-spacing: 0; white-space: nowrap; }
+thead { position: sticky; top: 0; z-index: 1; background: #f0f5f4; }
+th, td { padding: 3px 7px; text-align: left; border-bottom: 1px solid #dae5e2; }
+th { font-weight: 600; }
+td + td, th + th { border-left: 1px solid #e4ecea; }
+tbody:nth-of-type(even) .parent-row, #samples tr:nth-child(even) { background: #f3f8f7; }
+#actions { container-type: inline-size; }
+#action-tree { --fixed-column-width: 440px; --parameters-width: max(160px, calc(100cqw - var(--fixed-column-width))); table-layout: fixed; width: calc(var(--fixed-column-width) + var(--parameters-width)); }
+#action-tree .row-col { width: 36px; }
+#action-tree .action-col { width: 190px; }
+#action-tree .parameters-col { width: var(--parameters-width); }
+#action-tree .status-col { width: 40px; }
+#action-tree .duration-col { width: 68px; }
+#action-tree .tools-col { width: 106px; }
+#action-tree .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.parent-row .tools { flex-wrap: nowrap; gap: 2px; }
+.action-heading { display: flex; align-items: center; min-width: 0; }
+.action-heading > .toggle, .action-heading > .drag-handle { flex-shrink: 0; }
+.action-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-select { width: 100%; padding: 0; min-height: 22px; border-color: transparent; background: transparent; font-variant-numeric: tabular-nums; }
+.row-select[aria-pressed="true"] { background: var(--lavender, #b9ded5); color: #182632; border-color: currentColor; font-weight: 700; }
+.parent-row.selected > :first-child { box-shadow: inset 2px 0 var(--lavender, #087768); }
+#action-clipboard-status { font-size: 12px; }
+#bulk-dialog { width: min(490px, calc(100vw - 24px)); padding: 16px; border: 1px solid #aac2bd; border-radius: 12px; background: Canvas; color: CanvasText; }
+#bulk-dialog::backdrop { background: #14141a80; }
+#bulk-form { display: grid; gap: 10px; }
+.bulk-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.bulk-fields label { display: grid; gap: 3px; min-width: 0; }
+.bulk-fields label[hidden] { display: none; }
+.bulk-fields input, .bulk-fields select { width: 100%; min-width: 0; }
+.bulk-wide { grid-column: 1 / -1; }
+#bulk-preview { min-height: 2.5em; }
+#bulk-status { font-size: 12px; padding: 0 8px; }
+#bulk-status:not(:empty) { padding-block: 5px; border-bottom: 1px solid currentColor; }
+.parent-row.bulk-edited > :first-child { box-shadow: inset 3px 0 var(--lavender, #087768); }
+.icon-button { width: 21px; min-height: 22px; padding: 0; font-size: 15px; line-height: 1; }
+.parameters-heading { position: relative; }
+.column-resize { position: absolute; inset: 0 0 0 auto; width: 12px; cursor: col-resize; touch-action: none; }
+.column-resize::after { content: ''; position: absolute; top: 4px; right: 3px; bottom: 4px; border-right: 2px solid #aac2bd; }
+.column-resize:hover::after, .column-resize:focus-visible::after { border-color: #087768; }
+.drag-handle { display: inline-block; margin-right: 4px; padding: 2px 3px; cursor: grab; color: #486761; user-select: none; }
+.dragging { opacity: .45; }
+.drop-before > tr:first-child > * { box-shadow: inset 0 2px #087768; }
+.drop-after > tr.drop-end > * { box-shadow: inset 0 -2px #087768; }
+.sample-markers { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
+.sample-marker { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--sample-colour); }
+#row-menu { position: fixed; z-index: 3; padding: 5px; min-width: 170px; max-height: calc(100vh - 8px); overflow: auto; background: white; border: 1px solid #aac2bd; border-radius: 4px; box-shadow: 0 4px 18px #172f3533; }
+#row-menu strong { display: block; padding: 4px 7px; }
+#row-menu button { display: block; width: 100%; text-align: left; border-color: transparent; }
+.summary { overflow: hidden; text-overflow: ellipsis; }
+.child-row { background: #f8fbfa; }
+.parent-row > :first-child, .child-row > :first-child { border-inline-start: 3px solid transparent; }
+#action-tree .is-expanded {
+  --group-accent: var(--expanded-accent, #538478);
+  --group-heading: var(--expanded-heading, #dceee8);
+  --group-body: var(--expanded-body, #edf7f4);
+}
+#action-tree .is-expanded:focus-within {
+  --group-accent: var(--editing-accent, #086b60);
+  --group-heading: var(--editing-heading, #c4e4db);
+  --group-body: var(--editing-body, #e4f3ee);
+}
+#action-tree .is-expanded .parent-row { background: var(--group-heading); }
+#action-tree .is-expanded .child-row { background: var(--group-body); }
+#action-tree .is-expanded > tr > :first-child { border-inline-start-color: var(--group-accent); }
+.child-row th { padding-left: 31px; font-weight: 400; }
+.child-row input, .child-row select { width: min(100%, 240px); }
+.pair { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pair input, .pair select { width: 85px; }
+#generator-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; padding: 8px; }
+#generator-fields label { display: grid; gap: 2px; }
+#generator-fields input { width: 100%; min-width: 0; }
+.toggle { margin-right: 4px; width: 23px; padding: 0; }
+.status { font-weight: 600; color: #12634c; }
+.status.invalid, #message { color: #983527; }
+.workflow-warning { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 4px; background: #f3d8ae; color: #623c12; font-size: 11px; font-weight: 700; }
+.workflow-detail { white-space: normal; line-height: 1.5; }
+.workflow-detail button { margin-left: 6px; }
+#sample-table { width: auto; }
+#sample-table th { padding: 3px 4px; vertical-align: bottom; }
+#samples td { padding: 2px 3px; }
+#samples input { width: 100%; padding-inline: 3px; border-color: transparent; background: transparent; }
+#samples input:focus { background: white; }
+#samples input[type=text] { width: 122px; }
+#samples input[type=number] { width: 54px; appearance: textfield; }
+#samples input[type=number]::-webkit-inner-spin-button { appearance: none; }
+#message:not(:empty) { padding-top: 5px; }
+details > summary { cursor: pointer; padding: 6px 8px; background: #e2eeeb; font-weight: 600; }
+pre { max-height: 40vh; overflow: auto; margin: 0; padding: 10px; background: #142e34; color: #e3f4f0; font: 12px/1.5 ui-monospace, monospace; }
+:focus-visible { outline: 2px solid #087768; outline-offset: 1px; }
+</style>
+<style id="lcars-theme" media="not all">
+:root {
+  color-scheme: dark;
+  font-family: "Arial", sans-serif;
+  color: #eee8df;
+  background: #101016;
+  --amber: #efb474;
+  --lavender: #b0a5db;
+  --expanded-accent: #9d91c6;
+  --expanded-heading: #363049;
+  --expanded-body: #29263a;
+  --editing-accent: var(--amber);
+  --editing-heading: #504058;
+  --editing-body: #322b41;
+  --border: #34313e;
+  --surface: #181821;
+}
+header {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 18px 13px;
+  gap: 12px;
+  color: #14111b;
+  background: transparent;
+}
+header h1 {
+  text-transform: uppercase;
+  font-size: clamp(17px, 3vw, 24px);
+  letter-spacing: .09em;
+  color: var(--amber);
+}
+header h1::before {
+  content: "";
+  display: inline-block;
+  width: 36px;
+  height: 17px;
+  margin-right: 10px;
+  border-radius: 14px 0 0 14px;
+  background: var(--amber);
+  vertical-align: baseline;
+}
+header button {
+  color: #171322;
+  background: var(--lavender);
+  border-color: var(--lavender);
+  border-radius: 20px;
+  padding-inline: 11px;
+}
+main { padding-inline: 18px; }
+.settings { border-bottom: 2px solid var(--amber); padding: 0 0 9px; margin-bottom: 10px; }
+#estimate { color: var(--amber); font-variant-numeric: tabular-nums; }
+#estimate small { color: #d5c6e9; }
+section, details { background: var(--surface); border-color: var(--border); border-radius: 12px 4px 4px 4px; }
+.toolbar:not(.settings), details > summary {
+  background: #242231;
+  color: var(--lavender);
+  border-left: 8px solid var(--lavender);
+  border-top-left-radius: 10px;
+}
+.reference-tables > section:last-child > .toolbar { color: var(--amber); border-left-color: var(--amber); }
+h2, details > summary { text-transform: uppercase; letter-spacing: .075em; }
+button, input, select { background: #252434; color: #f2edf8; border-color: #504962; }
+button { border-radius: 12px; }
+.icon-button, .toggle { border-radius: 5px; }
+.primary { background: var(--amber); color: #19141a; border-color: var(--amber); font-weight: 700; }
+button:hover:not(:disabled) { background: #e4c7ed; color: #1b1422; }
+thead { background: #20202b; color: #ded2f2; }
+td, th { border-bottom-color: var(--border); }
+td + td, th + th { border-left-color: #302e3a; }
+tbody:nth-of-type(even) .parent-row, #samples tr:nth-child(even) { background: #20202b; }
+.child-row, #row-menu { background: #232231; }
+#row-menu { border-color: #575067; box-shadow: 0 5px 18px #0009; }
+#row-menu strong { color: var(--amber); }
+.drag-handle { color: var(--lavender); }
+.column-resize::after, .table-divider::after { border-color: #6a6181; }
+.column-resize:hover::after, .table-divider:hover::after { border-color: var(--amber); }
+.drop-before > tr:first-child > * { box-shadow: inset 0 2px var(--amber); }
+.drop-after > tr.drop-end > * { box-shadow: inset 0 -2px var(--amber); }
+.status { color: #a7d9bd; }
+.status.invalid, #message, #draft-status { color: #ffad9d; }
+.sample-marker { border: 1px solid #ffffff55; }
+#samples input:focus { background: #292736; }
+input::placeholder { color: #a49aad; }
+pre { background: #14141c; color: #e8dfef; }
+:focus-visible { outline-color: var(--amber); }
+</style>
+</head>
+<body>
+<header>
+  <h1>PyScriptMaker</h1>
+  <div class="tools"><button id="theme-switch" role="switch" aria-checked="false" aria-label="LCARS theme" title="Switch between regular and LCARS themes">LCARS</button><button id="import">Import JSON</button><button id="save">Download JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div>
+</header>
+<main>
+  <div class="toolbar settings">
+    <label>Instrument <select id="instrument"><option>INTER</option><option>SURF</option><option>PolRef</option><option>OffSpec</option><option>CRISP</option></select></label>
+    <label>Beam current (µA) <input id="current" type="number" step="any" min="0" placeholder="Instrument default"></label>
+    <div id="estimate" aria-live="polite"></div>
+    <button class="primary" id="export" disabled>Download .py</button>
+  </div>
+  <div id="ibex-controls" hidden>
+    <label>IBEX script path <input id="ibex-path" value="" type="text" placeholder="Absolute path to a .py file" spellcheck="false"></label>
+    <button id="save-ibex" disabled>Save to IBEX script</button>
+    <label><input id="ibex-autosave" type="checkbox" autocomplete="off"> Autosave to IBEX script</label>
+  </div>
+  <p id="message" role="status"></p>
+  <p id="draft-status" role="status"></p>
+  <p id="ibex-status" role="status"></p>
+  <div id="nicos-controls">
+    <button id="test-nicos" type="button">Test NICOS connection</button>
+    <span id="nicos-status" role="status"></span>
+    <button id="queue-nicos-test" hidden type="button">Queue two test messages</button>
+    <span id="nicos-queue-status" role="status"></span>
+  </div>
+  <section id="nicos-playback" aria-labelledby="playback-heading">
+    <div class="toolbar">
+      <h2 id="playback-heading">NICOS playback</h2>
+      <button type="button" id="playback-play" disabled>Play</button>
+      <button type="button" id="playback-pause" title="Pause after the dispatched row" disabled>Pause</button>
+      <button type="button" id="playback-stop" title="Stop after the dispatched row" disabled>Stop</button>
+      <button type="button" id="playback-rewind" disabled>Rewind</button>
+    </div>
+    <p id="playback-status" role="status">Checking whether local NICOS playback is available…</p>
+    <p id="playback-progress"></p>
+    <details id="playback-detail" hidden><summary>Run rows</summary><ol id="playback-rows"></ol></details>
+  </section>
+  <section id="action-section" aria-labelledby="actions-heading">
+    <div class="toolbar">
+      <h2 id="actions-heading">NR Script</h2>
+      <span id="action-clipboard-status" role="status"></span>
+      <button id="open-bulk-edit">Bulk edit</button>
+      <button id="copy-actions" disabled>Copy rows</button><button id="paste-actions" disabled>Paste rows</button>
+      <button id="expand-all">Expand all</button><button id="collapse-all">Collapse all</button>
+      <label for="palette">Insert action</label><select id="palette"></select><button id="add-action">Insert</button>
+    </div>
+    <p id="bulk-status" role="status"></p>
+    <div class="viewport" id="actions">
+      <table id="action-tree" aria-labelledby="actions-heading">
+        <colgroup><col class="row-col"><col class="action-col"><col class="parameters-col"><col class="status-col"><col class="duration-col"><col class="tools-col"></colgroup>
+        <thead><tr>
+          <th scope="col" class="numeric">#</th><th scope="col">Action</th>
+          <th scope="col" class="parameters-heading">Parameters<span id="resize-parameters" class="column-resize" role="separator" aria-orientation="vertical" aria-label="Resize Parameters column" title="Drag to resize Parameters" tabindex="0"></span></th>
+          <th scope="col">OK</th><th scope="col" class="numeric" title="Duration in minutes">Min</th><th scope="col">Edit</th>
+        </tr></thead>
+      </table>
+    </div>
+  </section>
+  <details><summary>Sample generator defaults</summary><div id="generator-fields"></div></details>
+  <div class="reference-tables">
+  <section aria-labelledby="samples-heading">
+    <div class="toolbar"><button id="toggle-samples" class="icon-button" aria-controls="samples-panel" aria-expanded="true" aria-label="Collapse sample table" title="Collapse sample table">▾</button><h2 id="samples-heading">Sample table</h2><button id="add-sample">Add sample</button></div>
+    <div id="samples-panel" class="viewport samples-viewport">
+      <table id="sample-table" aria-labelledby="samples-heading">
+        <thead><tr id="sample-headings"></tr></thead><tbody id="samples"></tbody>
+      </table>
+    </div>
+  </section>
+  <div id="resize-tables" class="table-divider" role="separator" aria-orientation="vertical" aria-label="Resize sample and contrast tables" title="Drag to resize tables" tabindex="0" aria-valuemin="35" aria-valuemax="85" aria-valuenow="74"></div>
+  <section aria-labelledby="contrasts-heading">
+    <div class="toolbar"><button id="toggle-contrasts" class="icon-button" aria-controls="contrasts-panel" aria-expanded="true" aria-label="Collapse contrasts" title="Collapse contrasts">▾</button><h2 id="contrasts-heading">Contrasts</h2><button id="add-contrast">Add contrast</button></div>
+    <div id="contrasts-panel" class="viewport samples-viewport">
+      <table aria-labelledby="contrasts-heading">
+        <thead><tr><th scope="col">Name</th><th scope="col" title="Composition in A, B, C, D order">A, B, C, D (%)</th><th scope="col">Edit</th></tr></thead>
+        <tbody id="contrasts"></tbody>
+      </table>
+    </div>
+  </section>
+  </div>
+  <details><summary>Python preview</summary><pre id="preview"></pre></details>
+</main>
+<dialog id="bulk-dialog" aria-labelledby="bulk-heading">
+  <div id="bulk-form">
+    <h2 id="bulk-heading">Bulk edit actions</h2>
+    <div class="bulk-fields">
+      <label>Change
+        <select id="bulk-operation" aria-label="Change"><option value="count">Count</option><option value="options">Options</option><option value="subtitle">Subtitle</option></select>
+      </label>
+      <label>Action type <select id="bulk-action-type"></select></label>
+      <label>Exact subtitle <input id="bulk-subtitle" list="bulk-subtitles" placeholder="Any subtitle"><datalist id="bulk-subtitles"></datalist></label>
+      <label id="bulk-angle-field">Angle (°) <input id="bulk-angle" type="number" step="any" placeholder="Any angle"></label>
+      <label id="bulk-unit-field">Set count in
+        <select id="bulk-unit"><option value="">Keep existing unit</option><option value="charge">µAh</option><option value="seconds">Seconds</option></select>
+      </label>
+      <label id="bulk-count-field">New count <input id="bulk-count" type="number" step="any"></label>
+      <label class="bulk-wide" id="bulk-text-field" hidden><span id="bulk-text-label">New text</span><input id="bulk-text"></label>
+    </div>
+    <p id="bulk-preview" role="status"></p>
+    <div class="tools"><button id="bulk-cancel" type="button">Cancel</button><button id="bulk-apply" class="primary" type="button">Apply changes</button></div>
+  </div>
+</dialog>
+<div id="row-menu" role="menu" aria-label="Insert action below" hidden>
+  <strong aria-hidden="true">Insert action below</strong>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const themeStorageKey = 'pyscriptmaker.theme';
+const themeSwitch = $('theme-switch');
+function applyTheme(useLcars) {
+  $('lcars-theme').media = useLcars ? 'all' : 'not all';
+  themeSwitch.setAttribute('aria-checked', String(useLcars));
+}
+try {
+  applyTheme(localStorage.getItem(themeStorageKey) === 'lcars');
+} catch {
+  applyTheme(false);
+}
+themeSwitch.onclick = () => {
+  const useLcars = themeSwitch.getAttribute('aria-checked') !== 'true';
+  applyTheme(useLcars);
+  try {
+    localStorage.setItem(themeStorageKey, useLcars ? 'lcars' : 'regular');
+  } catch {
+    // The current page can still switch themes without storage.
+  }
+};
+const geometry = [
+  ['translation', 'Translation', 400], ['height_offset', 'Height offset', 0],
+  ['phi_offset', 'Phi offset', 0], ['psi_offset', 'Psi offset', 0],
+  ['footprint', 'Footprint', 60], ['resolution', 'Resolution', 0.03],
+  ['height2_offset', 'Coarse height', 0], ['valve', 'Valve', 1]
+];
+const generatorFields = [
+  ...geometry,
+  ['sample_length', 'Sample length (mm)', 80],
+  ['S1HG', 'S1 horizontal gap', 50], ['S2HG', 'S2 horizontal gap', 30], ['S3HG', 'S3 horizontal gap', 60]
+];
+function sample(title) { return {title}; }
+const sampleField = ['sample', 'Sample', '', 'sample'];
+const subtitle = ['subtitle', 'Subtitle', ''];
+const flow = [['flow', 'Flow', 1.5], ['volume', 'Volume', 15], ['wait', 'Wait', false]];
+function defaultContrasts() {
+  return [
+    {name: 'D2O', composition: '[100, 0, 0, 0]'},
+    {name: 'H2O', composition: '[0, 100, 0, 0]'},
+    {name: 'SMW', composition: '[38, 62, 0, 0]'}
+  ];
+}
+const optionsField = ['options', 'Options', ''];
+const definitions = new Map(Object.entries({
+  RunAngles: {fields: [sampleField, subtitle, optionsField], angle: 0.7},
+  RunAngles_SM: {fields: [sampleField, subtitle, optionsField], angle: 0.8},
+  SampleLoop: {fields: [['samples', 'Samples', [], 'samples'], subtitle, ['solution', 'Inject', 'H2O', 'contrast'], ...flow, optionsField], angle: 0.7},
+  Inject: {fields: [sampleField, ['solution', 'Solution', 'D2O', 'contrast'], ...flow]},
+  ContrastChange: {fields: [sampleField, ['contrast', 'Contrast', 'D2O', 'contrast'], ...flow]},
+  Transmission: {fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 20],
+    ['at_angle', 'At angle (°)', 0.7], ['osc_gap', 'Oscillation gap', '', 'number'], optionsField]},
+  Transmission_SM: {fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 10],
+    ['at_angle', 'At angle (°)', 0.8], ['osc_gap', 'Oscillation gap', '', 'number'],
+    ['vgaps', 'Vertical gaps (Python dict)', ''], ['smangle', 'SM angle (°)', 0.75],
+    ['height_offset', 'Height offset', 90], optionsField]},
+  GoToPressure: {fields: [['pressure', 'Pressure', 20], ['speed', 'Speed (cm²/min)', 15], ['hold', 'Hold', true], ['wait', 'Wait', true]]},
+  GoToArea: {fields: [['area', 'Area (cm²)', 600], ['speed', 'Speed (cm²/min)', 15], ['wait', 'Wait', true]]},
+  SetJulabo: {fields: [['temperature', 'Temperature (°C)', 20], ['lowLimit', 'Low limit (°C)', '', 'number'],
+    ['highLimit', 'High limit (°C)', '', 'number']]}
+}));
+const actionType = row => row.type ?? 'RunAngles';
+const noLoopInjection = row => actionType(row) === 'SampleLoop' && row.solution === 'None';
+function action(title, type = 'RunAngles') {
+  const definition = definitions.get(type), row = {type};
+  for (const [key, , fallback, kind] of definition.fields) {
+    row[key] = kind === 'sample' ? title : kind === 'samples' ? (title ? [title] : []) : fallback;
+  }
+  if (definition.angle) row.runs = [{angle: definition.angle, charge: 5}, {angle: 2.3, charge: 20}];
+  return row;
+}
+let plan = {version: 1, instrument: 'INTER', current: '', samples: [sample('S1')], contrasts: defaultContrasts(),
+  actions: [{...action('S1'), subtitle: 'D2O'}]};
+let source = '', timer;
+const draftStorageKey = 'pyscriptmaker.plan-draft';
+let lastDraft;
+let savingIbex = false;
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function button(text, handler, disabled = false) {
+  const node = element('button', text);
+  node.disabled = disabled;
+  node.onclick = () => { handler(); render(); };
+  return node;
+}
+function iconButton(symbol, label, handler, disabled = false) {
+  const node = handler ? button(symbol, handler, disabled) : element('button', symbol);
+  node.className = 'icon-button';
+  node.title = label;
+  node.setAttribute('aria-label', label);
+  return node;
+}
+const expanded = new WeakSet();
+const sampleColours = ['#1768a6', '#a34614', '#157a61', '#8544a3', '#aa3158', '#5265af', '#63791d', '#8d5930'];
+
+function sampleMarkers(titles) {
+  const markers = element('span');
+  markers.className = 'sample-markers';
+  for (const title of new Set(titles)) {
+    if (!title?.trim()) continue;
+    const index = plan.samples.findIndex(sample => sample.title.trim() === title.trim());
+    if (index === -1) continue;
+    const marker = element('span');
+    marker.className = 'sample-marker';
+    marker.title = title;
+    marker.setAttribute('aria-hidden', 'true');
+    const colour = sampleColours[index] ?? 'hsl(' + Math.round(index * 137.508 % 360) + ' 65% 34%)';
+    marker.style.setProperty('--sample-colour', colour);
+    markers.append(marker);
+  }
+  return markers.childElementCount ? markers : '';
+}
+
+function field(label, value, change, type = 'text') {
+  const input = element('input');
+  input.setAttribute('aria-label', label);
+  input.type = type;
+  if (type === 'number') input.step = 'any';
+  input.value = value;
+  input.oninput = () => { change(input.value); queueCheck(); };
+  return input;
+}
+function cell(row, content, tag = 'td') {
+  const node = element(tag);
+  if (typeof content === 'string') node.textContent = content;
+  else node.append(content);
+  row.append(node);
+  return node;
+}
+function render() {
+  $('instrument').value = plan.instrument;
+  $('current').value = plan.current ?? '';
+  $('generator-fields').replaceChildren(...generatorFields.map(([key, label, fallback]) => {
+    const wrapper = element('label', label);
+    wrapper.append(field('Generator ' + label, plan.generator?.[key] ?? fallback, value => {
+      (plan.generator ??= {})[key] = value;
+      refreshGeneratorHints();
+    }, 'number'));
+    return wrapper;
+  }));
+  $('samples').replaceChildren(...plan.samples.map((sample, index) => {
+    const row = element('tr');
+    const heading = cell(row, sampleMarkers([sample.title]), 'th');
+    heading.scope = 'row';
+    heading.append(String(index + 1));
+    cell(row, field(`Sample ${index + 1} title`, sample.title, value => {
+      renameSample(sample.title, value);
+      sample.title = value;
+      heading.replaceChildren(sampleMarkers([value]), String(index + 1));
+      plan.actions.forEach((action, index) => {
+        const select = $('action-tree').tBodies[index].querySelector('.sample-select');
+        if (select) updateSampleOptions(select, select.multiple ? action.samples : [action.sample]);
+      });
+    }));
+    for (const [key, label] of geometry) {
+      const input = field(`Sample ${index + 1} ${label}`, sample[key] ?? '',
+        value => sample[key] = value, 'number');
+      input.dataset.generatorKey = key;
+      cell(row, input);
+    }
+    const remove = iconButton('×', `Remove sample ${index + 1}`, () => {
+      plan.samples.splice(index, 1);
+      renameSample(sample.title, '');
+    });
+    cell(row, remove);
+    return row;
+  }));
+  refreshGeneratorHints();
+  renderContrasts();
+  renderActions();
+}
+function refreshGeneratorHints() {
+  const defaults = new Map(generatorFields.map(([key, , fallback]) => [key, plan.generator?.[key] ?? fallback]));
+  for (const input of $('samples').querySelectorAll('[data-generator-key]')) {
+    const inherited = defaults.get(input.dataset.generatorKey);
+    input.placeholder = inherited;
+    input.title = 'Leave blank to inherit the generator default (' + inherited + ')';
+  }
+}
+function renderContrasts() {
+  $('contrasts').replaceChildren(...plan.contrasts.map((contrast, index) => {
+    const row = element('tr');
+    cell(row, field(`Contrast ${index + 1} name`, contrast.name, value => {
+      const oldName = contrast.name;
+      contrast.name = value;
+      if (oldName.trim()) {
+        for (const action of plan.actions) {
+          const key = contrastKey(action);
+          if (key && action[key] === oldName) action[key] = value;
+        }
+      }
+      refreshContrastOptions();
+    }));
+    cell(row, field(`Contrast ${index + 1} composition`, contrast.composition,
+      value => contrast.composition = value));
+    cell(row, iconButton('×', `Remove contrast ${index + 1}`, () => plan.contrasts.splice(index, 1)));
+    return row;
+  }));
+}
+function contrastKey(action) {
+  return definitions.get(actionType(action)).fields.find(([, , , kind]) => kind === 'contrast')?.[0];
+}
+function setContrastOptions(select, value) {
+  const names = new Set(plan.contrasts.map(({name}) => name).filter(name => name.trim()));
+  const placeholders = [new Option('Select contrast', '')];
+  if (select.hasAttribute('data-allow-none')) {
+    placeholders.push(new Option('None', 'None'));
+    names.delete('None');
+  }
+  select.replaceChildren(...placeholders, ...Array.from(names, name => new Option(name, name)));
+  select.value = value;
+  if (select.selectedIndex === -1) select.value = '';
+}
+function refreshContrastOptions() {
+  plan.actions.forEach((action, index) => {
+    const select = $('action-tree').tBodies[index].querySelector('.contrast-select');
+    if (select) setContrastOptions(select, action[contrastKey(action)]);
+  });
+}
+function renameSample(previous, next) {
+  for (const row of plan.actions) {
+    if (row.sample === previous) row.sample = next;
+    if (actionType(row) === 'SampleLoop') row.samples = row.samples.map(title => title === previous ? next : title).filter(Boolean);
+  }
+}
+function updateSampleOptions(select, selected) {
+  select.replaceChildren();
+  if (!select.multiple) select.append(new Option('Select sample', ''));
+  for (const sample of plan.samples) {
+    if (sample.title.trim()) select.append(new Option(sample.title, sample.title, false, selected.includes(sample.title)));
+  }
+  if (!select.multiple) select.value = selected[0] ?? '';
+}
+function actionSummary(row) {
+  const values = definitions.get(actionType(row)).fields.map(([key, label, fallback]) => {
+    if (noLoopInjection(row) && flow.some(([field]) => field === key)) return '';
+    const value = row[key] ?? fallback;
+    if (key === 'samples') return value.join(', ') || 'Select samples';
+    if (key === 'sample') return value || 'Select sample';
+    if (key === 'subtitle' || value === '') return value;
+    return label + ': ' + value;
+  });
+  const pairs = (row.runs ?? []).map(run => {
+    const timed = run.countMode === 'seconds';
+    return (run.angle || '—') + '° / ' + ((timed ? run.seconds : run.charge) || '—') + (timed ? ' s' : ' µAh');
+  });
+  return [...values, ...pairs].filter(Boolean).join(' · ');
+}
+function labelWords(text) {
+  return ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim() + ' ';
+}
+function subtitleNames(subtitle, names) {
+  const words = labelWords(subtitle);
+  return names.filter(name => labelWords(name).trim() && words.includes(labelWords(name)));
+}
+function measurementSignature(row) {
+  const type = actionType(row);
+  const options = row.options?.trim() ?? '';
+  if (row.runs) {
+    const pairs = row.runs.map(run => {
+      const mode = run.countMode ?? 'charge';
+      const angle = Number(run.angle), count = Number(run[mode]);
+      return [angle, mode, count];
+    });
+    if (!pairs.length || pairs.some(([angle, , count]) =>
+      !Number.isFinite(angle) || angle <= 0 || !Number.isFinite(count) || count <= 0)) return null;
+    const command = type === 'RunAngles_SM' ? type : 'RunAngles';
+    return JSON.stringify([command, pairs, type === 'SampleLoop' ? "mode='NR'," + options : options]);
+  }
+  if (type === 'Transmission' || type === 'Transmission_SM') {
+    const charge = Number(row.charge), angle = Number(row.at_angle);
+    if (!Number.isFinite(charge) || charge <= 0 || row.at_angle === '' || !Number.isFinite(angle)) return null;
+    const gaps = row.osc_gap === '' ? null : Number(row.osc_gap);
+    const sm = type === 'Transmission_SM' ? [row.vgaps.trim(), Number(row.smangle), Number(row.height_offset)] : [];
+    return JSON.stringify([type, charge, angle, gaps, sm, options]);
+  }
+  return null;
+}
+function analyseWorkflow(actions = plan.actions) {
+  const solvents = new Map();
+  const measurements = new Map();
+  const contrasts = [...new Set(plan.contrasts.map(row => row.name.trim()).filter(Boolean))];
+  const titles = [...new Set(plan.samples.map(row => row.title.trim()).filter(Boolean))];
+  const aliases = new Map(titles.map(title => {
+    const short = title.match(/^S\d+\b/i)?.[0];
+    return [title, [...new Set([title, short].filter(Boolean))]];
+  }));
+  return actions.map((row, index) => {
+    const type = actionType(row);
+    const targets = [...new Set((row.samples ?? (row.sample ? [row.sample] : []))
+      .map(title => title.trim()).filter(title => titles.includes(title)))];
+    let note = '', suggestion = '', canApplySuggestion = false;
+    const warnings = [];
+    if (typeof row.subtitle === 'string' && targets.length) {
+      const subtitle = row.subtitle.trim();
+      if (targets.length === 1 && !solvents.has(targets[0]) && contrasts.includes(subtitle)) {
+        solvents.set(targets[0], {name: subtitle, row: index + 1, inferred: true});
+      }
+      const states = targets.map(title => solvents.get(title));
+      const stateText = state => state
+        ? state.name + (state.inferred ? ' (from subtitle)' : state.wait ? '' : ' (change does not wait)')
+        : 'unknown';
+      note = targets.length === 1 ? 'Planned solvent: ' + stateText(states[0])
+        : 'Planned solvents: ' + targets.map((title, position) => title + ' — ' + stateText(states[position])).join('; ');
+      const first = states[0];
+      if (first && states.every(state => state?.name === first.name)) suggestion = first.name;
+      const namedContrasts = subtitleNames(row.subtitle, contrasts);
+      if (suggestion && namedContrasts.length === 1 && namedContrasts[0] !== suggestion) {
+        warnings.push('Subtitle mentions ' + namedContrasts[0] + ', but the planned solvent is ' + suggestion + ' (row ' + first.row + ').');
+      }
+      canApplySuggestion = Boolean(suggestion && (!subtitle || (contrasts.includes(subtitle) && subtitle !== suggestion)));
+      states.forEach((state, position) => {
+        if (state?.row === index && state.wait === false && state.endsRow) {
+          warnings.push(targets[position] + ' is measured immediately after a non-waiting solvent change in row ' +
+            state.row + '. The exchange may still be in progress.');
+        }
+      });
+      const namedSamples = titles.filter(title => subtitleNames(row.subtitle,
+        aliases.get(title).filter(alias => !contrasts.some(contrast => labelWords(contrast) === labelWords(alias)))).length);
+      if (namedSamples.length === 1 && !targets.includes(namedSamples[0])) {
+        warnings.push('Subtitle appears to name ' + namedSamples[0] + ', but this action uses ' + targets.join(', ') + '.');
+      }
+      const signature = measurementSignature(row);
+      if (signature) {
+        for (const title of targets) {
+          if (!measurements.has(title)) measurements.set(title, new Map());
+          const previous = measurements.get(title).get(signature);
+          if (previous) {
+            warnings.push('Possible repeat for ' + title + ': row ' + previous +
+              ' has matching measurement settings, with no planned solvent change between them.');
+          }
+          measurements.get(title).set(signature, index + 1);
+        }
+      }
+    }
+    if (['Inject', 'ContrastChange', 'SampleLoop'].includes(type) && !noLoopInjection(row)) {
+      const name = (row.contrast ?? row.solution ?? '').trim();
+      for (const title of targets) {
+        measurements.delete(title);
+        if (contrasts.includes(name) && Number(row.flow) > 0 && Number(row.volume) > 0) {
+          solvents.set(title, {name, wait: row.wait, row: index + 1,
+            endsRow: type !== 'SampleLoop' || title === targets.at(-1)});
+        } else {
+          solvents.delete(title);
+        }
+      }
+    }
+    return {note, suggestion, canApplySuggestion, warnings};
+  });
+}
+function showWorkflow(group, action, analysis) {
+  const detail = group.querySelector('.workflow-detail');
+  if (!detail) return;
+  detail.replaceChildren([analysis.note, ...analysis.warnings].filter(Boolean).join(' '));
+  const subtitle = group.querySelector('input[data-subtitle]');
+  if (subtitle && analysis.canApplySuggestion) {
+    const apply = element('button', 'Use ' + analysis.suggestion + ' as subtitle');
+    apply.onclick = () => {
+      action.subtitle = analysis.suggestion;
+      subtitle.value = action.subtitle;
+      queueCheck();
+    };
+    detail.append(apply);
+  }
+}
+function parameterControl(row, index, [key, label, fallback, kind]) {
+  const name = 'Action ' + (index + 1) + ' ' + label.toLowerCase();
+  const loop = actionType(row) === 'SampleLoop';
+  const injectionField = loop && flow.some(([field]) => field === key);
+  const sampleChoice = kind === 'sample' || kind === 'samples';
+  if (sampleChoice || kind === 'contrast' || typeof fallback === 'boolean') {
+    const select = element('select');
+    select.setAttribute('aria-label', name);
+    if (injectionField) select.dataset.loopInjection = '';
+    if (sampleChoice) {
+      select.className = 'sample-select';
+      select.multiple = kind === 'samples';
+      updateSampleOptions(select, select.multiple ? row[key] : [row[key]]);
+    } else if (kind === 'contrast') {
+      select.className = 'contrast-select';
+      if (loop) select.dataset.allowNone = '';
+      setContrastOptions(select, row[key]);
+    } else {
+      for (const value of [true, false]) select.append(new Option(String(value), String(value)));
+      select.value = String(row[key]);
+    }
+    select.onchange = () => {
+      row[key] = select.multiple ? Array.from(select.selectedOptions, option => option.value)
+        : typeof fallback === 'boolean' ? select.value === 'true' : select.value;
+      queueCheck();
+    };
+    return select;
+  }
+  const input = field(name, row[key] ?? fallback, value => row[key] = value,
+    kind ?? (typeof fallback === 'number' ? 'number' : 'text'));
+  if (key === 'options') input.placeholder = "vgaps={'S3VG': 30}";
+  if (key === 'subtitle') input.dataset.subtitle = '';
+  if (injectionField) input.dataset.loopInjection = '';
+  return input;
+}
+function setActionExpanded(action, group, toggle, open) {
+  if (open) expanded.add(action);
+  else expanded.delete(action);
+  group.classList.toggle('is-expanded', open);
+  toggle.textContent = open ? '▾' : '▸';
+  toggle.setAttribute('aria-expanded', String(open));
+  for (const row of group.querySelectorAll('.child-row')) row.hidden = !open;
+}
+function childRow(group, label, control) {
+  const row = element('tr');
+  row.className = 'child-row';
+  const heading = cell(row, label, 'th');
+  heading.scope = 'row';
+  heading.colSpan = 2;
+  cell(row, control).colSpan = 4;
+  group.append(row);
+}
+let draggedAction, dropGroup, menuAnchor, dragCopy = false;
+const selectedActions = new Set();
+let selectionAnchor;
+let copiedActions = [];
+
+function selectedInPlanOrder() {
+  return plan.actions.filter(action => selectedActions.has(action));
+}
+function updateActionSelection() {
+  plan.actions.forEach((action, index) => {
+    const row = $('action-tree').tBodies[index].rows[0];
+    const selected = selectedActions.has(action);
+    row.classList.toggle('selected', selected);
+    row.querySelector('.row-select').setAttribute('aria-pressed', String(selected));
+  });
+  const count = selectedInPlanOrder().length;
+  $('copy-actions').disabled = count === 0;
+  $('paste-actions').disabled = copiedActions.length === 0;
+  $('action-clipboard-status').textContent = count ? count + ' selected' : '';
+}
+function selectAction(action, extend) {
+  const start = plan.actions.indexOf(selectionAnchor);
+  const end = plan.actions.indexOf(action);
+  if (extend && start !== -1) {
+    for (const item of plan.actions.slice(Math.min(start, end), Math.max(start, end) + 1)) selectedActions.add(item);
+  } else {
+    if (selectedActions.has(action)) selectedActions.delete(action);
+    else selectedActions.add(action);
+    selectionAnchor = action;
+  }
+  updateActionSelection();
+}
+function copyActions() {
+  const selected = selectedInPlanOrder();
+  if (!selected.length) return;
+  copiedActions = structuredClone(selected);
+  updateActionSelection();
+  $('action-clipboard-status').textContent = copiedActions.length + ' copied';
+}
+function duplicateActions(actions, index) {
+  const copies = structuredClone(actions);
+  plan.actions.splice(index, 0, ...copies);
+  selectedActions.clear();
+  copies.forEach(action => selectedActions.add(action));
+  selectionAnchor = copies[0];
+  renderActions();
+  $('action-tree').tBodies[index].querySelector('.row-select').focus();
+  $('action-clipboard-status').textContent = copies.length + ' pasted';
+}
+function pasteActions() {
+  if (!copiedActions.length) return;
+  const last = selectedInPlanOrder().at(-1);
+  duplicateActions(copiedActions, last ? plan.actions.indexOf(last) + 1 : plan.actions.length);
+}
+$('copy-actions').onclick = copyActions;
+$('paste-actions').onclick = pasteActions;
+$('action-section').onkeydown = event => {
+  if (!(event.ctrlKey || event.metaKey) || event.target.closest('input, textarea, select, [contenteditable]')) return;
+  const key = event.key.toLowerCase();
+  if (key === 'c' && !$('copy-actions').disabled) {
+    event.preventDefault();
+    copyActions();
+  } else if (key === 'v' && !$('paste-actions').disabled) {
+    event.preventDefault();
+    pasteActions();
+  }
+};
+
+function clearDrop() {
+  if (!dropGroup) return;
+  dropGroup.classList.remove('drop-before', 'drop-after');
+  dropGroup.querySelector('.drop-end')?.classList.remove('drop-end');
+  dropGroup = undefined;
+}
+function clearDrag() {
+  clearDrop();
+  $('action-tree').querySelector('.dragging')?.classList.remove('dragging');
+  draggedAction = undefined;
+  dragCopy = false;
+}
+function bindRowDrag(group, row, handle, action) {
+  const copying = event => dragCopy || event.ctrlKey || event.altKey;
+  const dropsAfter = event => {
+    const bounds = group.getBoundingClientRect();
+    return event.clientY >= bounds.top + bounds.height / 2;
+  };
+  handle.ondragstart = event => {
+    closeRowMenu();
+    draggedAction = action;
+    dragCopy = event.ctrlKey || event.altKey;
+    event.dataTransfer.effectAllowed = 'copyMove';
+    event.dataTransfer.setData('text/plain', actionType(action));
+    event.dataTransfer.setDragImage(row, 15, 12);
+    group.classList.add('dragging');
+  };
+  handle.ondragend = clearDrag;
+  group.ondragover = event => {
+    if (!draggedAction || (draggedAction === action && !copying(event))) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = copying(event) ? 'copy' : 'move';
+    const after = dropsAfter(event);
+    clearDrop();
+    dropGroup = group;
+    group.classList.add(after ? 'drop-after' : 'drop-before');
+    if (after) Array.from(group.rows).filter(row => !row.hidden).at(-1).classList.add('drop-end');
+  };
+  group.ondragleave = event => {
+    if (dropGroup === group && !group.contains(event.relatedTarget)) clearDrop();
+  };
+  group.ondrop = event => {
+    if (!draggedAction || (draggedAction === action && !copying(event))) return;
+    event.preventDefault();
+    const from = plan.actions.indexOf(draggedAction);
+    const boundary = plan.actions.indexOf(action) + Number(dropsAfter(event));
+    if (copying(event)) {
+      const originals = selectedActions.has(draggedAction) ? selectedInPlanOrder() : [draggedAction];
+      duplicateActions(originals, boundary);
+      return;
+    }
+    const to = boundary - Number(from < boundary);
+    if (from === to) {
+      clearDrag();
+      return;
+    }
+    plan.actions.splice(to, 0, ...plan.actions.splice(from, 1));
+    renderActions();
+  };
+}
+function closeRowMenu(restoreFocus = false) {
+  $('row-menu').hidden = true;
+  if (restoreFocus) menuAnchor?.focus();
+  menuAnchor = undefined;
+}
+function openRowMenu(row, anchor, x, y) {
+  const menu = $('row-menu');
+  menuAnchor = anchor;
+  for (const option of menu.querySelectorAll('button')) option.remove();
+  for (const type of definitions.keys()) {
+    const option = element('button', type);
+    option.setAttribute('role', 'menuitem');
+    option.tabIndex = -1;
+    option.onclick = () => {
+      const index = plan.actions.indexOf(row);
+      if (index !== -1) insertAction(index + 1, type, row.sample || row.samples?.[0]);
+    };
+    menu.append(option);
+  }
+  menu.hidden = false;
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+  menu.querySelector('button').focus();
+}
+$('row-menu').onkeydown = event => {
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    closeRowMenu(true);
+    if (event.key === 'Escape') event.preventDefault();
+    return;
+  }
+  const items = Array.from($('row-menu').querySelectorAll('button'));
+  const index = items.indexOf(document.activeElement);
+  const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : event.key === 'ArrowDown' ? (index + 1) % items.length
+    : event.key === 'ArrowUp' ? (index + items.length - 1) % items.length : -1;
+  if (target !== -1) {
+    event.preventDefault();
+    items[target].focus();
+  }
+};
+document.addEventListener('pointerdown', event => {
+  if (!$('row-menu').contains(event.target)) closeRowMenu();
+});
+window.addEventListener('resize', () => closeRowMenu());
+
+let bulkEditedActions = new WeakSet();
+function renderActions() {
+  closeRowMenu();
+  clearDrag();
+  for (const selected of selectedActions) if (!plan.actions.includes(selected)) selectedActions.delete(selected);
+  const tree = $('action-tree');
+  for (const group of Array.from(tree.tBodies)) group.remove();
+  plan.actions.forEach((action, index) => {
+    const group = element('tbody'), row = element('tr'), tools = element('div');
+    row.className = 'parent-row';
+    row.classList.toggle('bulk-edited', bulkEditedActions.has(action));
+    tools.className = 'tools';
+    const type = actionType(action);
+    const toggle = element('button');
+    toggle.className = 'toggle';
+    toggle.setAttribute('aria-label', type + ' row ' + (index + 1) + ' parameters');
+    toggle.onclick = () => setActionExpanded(action, group, toggle, !expanded.has(action));
+    const selector = element('button', String(index + 1));
+    selector.className = 'row-select';
+    selector.title = 'Select row. Shift-click to select a range.';
+    selector.setAttribute('aria-label', 'Select action row ' + (index + 1));
+    selector.onclick = event => selectAction(action, event.shiftKey);
+    cell(row, selector).className = 'numeric';
+    const headingContent = element('div');
+    headingContent.className = 'action-heading';
+    const heading = cell(row, headingContent, 'th');
+    heading.scope = 'row';
+    const name = element('span', type);
+    name.className = 'action-name';
+    name.title = type;
+    const handle = element('span', '⠿');
+    handle.className = 'drag-handle';
+    handle.title = 'Drag to reorder. Hold Ctrl or Option to copy.';
+    handle.draggable = true;
+    headingContent.append(handle, toggle, name);
+    bindRowDrag(group, row, handle, action);
+    group.oncontextmenu = event => {
+      if (event.target.closest('input, select')) return;
+      event.preventDefault();
+      openRowMenu(action, toggle, event.clientX, event.clientY);
+    };
+    group.onkeydown = event => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      const anchor = event.target.getBoundingClientRect();
+      openRowMenu(action, event.target, anchor.left, anchor.bottom);
+    };
+    const summary = cell(row, actionSummary(action));
+    summary.className = 'summary';
+    const status = cell(row, '—');
+    status.id = `status-${index}`;
+    status.className = 'status';
+    const duration = cell(row, '—');
+    duration.className = 'numeric';
+    duration.id = `duration-${index}`;
+    const move = offset => {
+      const target = index + offset;
+      [plan.actions[index], plan.actions[target]] = [plan.actions[target], plan.actions[index]];
+    };
+    tools.append(iconButton('↑', 'Move up', () => move(-1), index === 0),
+      iconButton('↓', 'Move down', () => move(1), index === plan.actions.length - 1),
+      iconButton('×', 'Remove', () => plan.actions.splice(index, 1)));
+    const insert = iconButton('+', 'Insert after');
+    insert.onclick = () => insertAction(index + 1);
+    tools.append(insert);
+    cell(row, tools);
+    group.append(row);
+
+    for (const definition of definitions.get(type).fields) {
+      childRow(group, definition[1], parameterControl(action, index, definition));
+    }
+    if (typeof action.subtitle === 'string') {
+      const detail = element('div');
+      detail.className = 'workflow-detail';
+      childRow(group, 'Workflow check', detail);
+    }
+    action.runs?.forEach((run, runIndex) => {
+      const pair = element('div');
+      pair.className = 'pair';
+      const angle = field(`Angle (°), pair ${runIndex + 1}`, run.angle, value => run.angle = value, 'number');
+      const mode = element('select');
+      mode.setAttribute('aria-label', 'Count mode, pair ' + (runIndex + 1));
+      mode.append(new Option('µAh', 'charge'), new Option('Seconds', 'seconds'));
+      mode.value = run.countMode ?? 'charge';
+      const count = field('', '', value => run[mode.value] = value, 'number');
+      const updateCount = () => {
+        count.value = run[mode.value] ?? '';
+        count.setAttribute('aria-label', (mode.value === 'seconds' ? 'Seconds' : 'Charge (µAh)') + ', pair ' + (runIndex + 1));
+      };
+      mode.onchange = () => {
+        run.countMode = mode.value;
+        updateCount();
+        queueCheck();
+      };
+      updateCount();
+      pair.append('Angle (°)', angle, 'Count', mode, count,
+        button('Remove pair', () => action.runs.splice(runIndex, 1), action.runs.length === 1));
+      childRow(group, `Pair ${runIndex + 1}`, pair);
+    });
+    if (action.runs) childRow(group, 'Angles / count', button('Add pair', () => action.runs.push({angle: '', charge: ''})));
+    setActionExpanded(action, group, toggle, expanded.has(action));
+    tree.append(group);
+  });
+  updateActionSelection();
+  queueCheck();
+}
+const instrumentRates = new Map([
+  ['INTER', 40], ['SURF', 180], ['PolRef', 40], ['OffSpec', 40], ['CRISP', 180]
+]);
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function number(value, label) {
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  if (typeof value === 'string' && decimal.test(value.trim())) value = Number(value);
+  if (!Number.isFinite(value)) throw new Error(label + ' must be a finite number');
+  return value;
+}
+function bulkActionTypes(operation) {
+  return [...definitions].filter(([, definition]) => operation === 'count'
+    ? definition.angle
+    : definition.fields.some(([key]) => key === operation)).map(([type]) => type);
+}
+function updateBulkEdit() {
+  const operation = $('bulk-operation').value;
+  const typeField = $('bulk-action-type');
+  const previousType = typeField.value;
+  const types = bulkActionTypes(operation);
+  typeField.replaceChildren(new Option('All compatible actions', ''), new Option('All run_angle calls', 'run-angle'),
+    ...types.map(type => new Option(type, type)));
+  typeField.value = previousType === 'run-angle' || types.includes(previousType) ? previousType : '';
+  const count = operation === 'count';
+  for (const id of ['bulk-angle-field', 'bulk-unit-field', 'bulk-count-field']) $(id).hidden = !count;
+  $('bulk-text-field').hidden = count;
+  $('bulk-text-label').textContent = operation === 'options' ? 'New options string' : 'New subtitle';
+  $('bulk-text').placeholder = operation === 'options' ? "vgaps={'S3VG': 30}" : 'Leave blank to clear';
+  previewBulkEdit();
+}
+function bulkMatches() {
+  const operation = $('bulk-operation').value;
+  const type = $('bulk-action-type').value;
+  const subtitle = $('bulk-subtitle').value.trim();
+  const angleField = $('bulk-angle');
+  if (operation === 'count' && angleField.validity.badInput) throw new Error('Enter a numeric angle.');
+  const angle = operation === 'count' && angleField.value !== '' ? Number(angleField.value) : null;
+  const compatible = bulkActionTypes(operation);
+  const matches = [];
+  for (const action of plan.actions) {
+    const actionKind = actionType(action);
+    if (!compatible.includes(actionKind)) continue;
+    if (type === 'run-angle' && !['RunAngles', 'SampleLoop'].includes(actionKind)) continue;
+    if (type && type !== 'run-angle' && type !== actionKind) continue;
+    if (subtitle && action.subtitle.trim() !== subtitle) continue;
+    if (operation !== 'count') matches.push({action});
+    else {
+      const runs = action.runs.filter(run => angle === null ||
+        (run.angle !== '' && Math.abs(Number(run.angle) - angle) < 1e-9));
+      if (runs.length) matches.push({action, runs});
+    }
+  }
+  return matches;
+}
+function inspectBulkEdit() {
+  const operation = $('bulk-operation').value;
+  const matches = bulkMatches();
+  if (!matches.length) return {message: 'No matches. Check the subtitle, angle or action type filters.'};
+  const rows = matches.length + (matches.length === 1 ? ' action matches' : ' actions match');
+  if (operation !== 'count') {
+    const value = $('bulk-text').value;
+    const changes = matches.filter(({action}) => (action[operation] ?? '') !== value);
+    const description = operation === 'options'
+      ? 'Options are replaced on every angle in a matching action. A blank value clears them.'
+      : 'Replaces the full subtitle on each matching action.';
+    return {operation, value, changes, message: rows + '. ' +
+      (changes.length ? description : 'The matching rows already have that value.')};
+  }
+  const pairs = matches.flatMap(({runs}) => runs);
+  const counts = rows + ' (' + pairs.length + (pairs.length === 1 ? ' angle pair).' : ' angle pairs).');
+  const units = new Set(pairs.map(run => run.countMode ?? 'charge'));
+  const mode = $('bulk-unit').value || (units.size === 1 ? units.values().next().value : '');
+  if (!mode) return {message: counts + ' The matches use mixed units. Choose seconds or µAh.', focus: 'bulk-unit'};
+  const unit = mode === 'seconds' ? 'seconds' : 'µAh';
+  const value = Number($('bulk-count').value);
+  if (!Number.isFinite(value) || value <= 0) {
+    return {message: counts + ' Enter a positive count in ' + unit + '.', focus: 'bulk-count'};
+  }
+  const changes = matches.map(({action, runs}) => ({
+    action, runs: runs.filter(run => (run.countMode ?? 'charge') !== mode || Number(run[mode]) !== value)
+  })).filter(({runs}) => runs.length);
+  return {operation, mode, value, changes, message: counts +
+    (changes.length ? ' Set matching counts to ' + value + ' ' + unit + '.' : ' The matching counts already have that value.')};
+}
+function previewBulkEdit() {
+  try {
+    const edit = inspectBulkEdit();
+    $('bulk-preview').textContent = edit.message;
+    return edit;
+  } catch (error) {
+    $('bulk-preview').textContent = error.message;
+    return {};
+  }
+}
+$('open-bulk-edit').onclick = () => {
+  const subtitles = new Set(plan.actions.map(action => action.subtitle?.trim()).filter(Boolean));
+  $('bulk-subtitles').replaceChildren(...Array.from(subtitles, subtitle => new Option(subtitle)));
+  updateBulkEdit();
+  $('bulk-dialog').showModal();
+};
+$('bulk-operation').onchange = updateBulkEdit;
+$('bulk-form').oninput = event => {
+  if (event.target !== $('bulk-operation')) previewBulkEdit();
+};
+$('bulk-form').onchange = event => {
+  if (event.target !== $('bulk-operation')) previewBulkEdit();
+};
+$('bulk-cancel').onclick = () => $('bulk-dialog').close();
+function applyBulkEdit() {
+  const {operation, changes, mode, value, focus} = previewBulkEdit();
+  if (!changes?.length) {
+    if (focus) $(focus).focus();
+    return;
+  }
+  let pairs = 0;
+  for (const {action, runs} of changes) {
+    if (operation === 'count') {
+      pairs += runs.length;
+      for (const run of runs) {
+        run.countMode = mode;
+        run[mode] = value;
+      }
+    } else action[operation] = value;
+  }
+  bulkEditedActions = new WeakSet(changes.map(({action}) => action));
+  $('bulk-dialog').close();
+  renderActions();
+  const rows = changes.length + (changes.length === 1 ? ' action' : ' actions');
+  $('bulk-status').textContent = operation === 'count'
+    ? 'Updated ' + pairs + (pairs === 1 ? ' angle pair in ' : ' angle pairs in ') + rows + '.'
+    : 'Updated ' + operation + ' on ' + rows + '.';
+  $('action-tree').querySelector('.bulk-edited')?.scrollIntoView({block: 'nearest'});
+}
+$('bulk-apply').onclick = applyBulkEdit;
+$('bulk-form').onkeydown = event => {
+  if (event.key !== 'Enter' || event.isComposing || event.target.tagName !== 'INPUT') return;
+  event.preventDefault();
+  applyBulkEdit();
+};
+
+function importPlan(candidate) {
+  if (!isRecord(candidate)) throw new Error('A plan must be a JSON object');
+  if (!Object.hasOwn(candidate, 'Samples')) {
+    migrateContrasts(candidate);
+    if (Array.isArray(candidate.actions)) {
+      for (const row of candidate.actions) {
+        if (!isRecord(row) || row.type !== 'Transmission') continue;
+        row.at_angle ??= 0.7;
+        row.osc_gap ??= '';
+      }
+    }
+    checkShape(candidate);
+    return candidate;
+  }
+  if (!Array.isArray(candidate.Samples) || !Array.isArray(candidate.Action)) {
+    throw new Error('The legacy plan needs Samples and Action lists.');
+  }
+  const columns = ['title', ...geometry.map(([key]) => key)];
+  const samples = candidate.Samples.filter(row => {
+    if (!Array.isArray(row) || typeof row[0] !== 'string') throw new Error('Invalid legacy sample row');
+    return row[0].trim();
+  }).map(row => Object.fromEntries(columns.slice(0, row.length).map((key, index) => [key, row[index]])));
+  const actions = candidate.Action.map((entry, index) => {
+    const label = 'Action ' + (index + 1);
+    if (!isRecord(entry) || Object.keys(entry).length !== 1) throw new Error(label + ' has an invalid action type');
+    const [type, parameters] = Object.entries(entry)[0];
+    const definition = definitions.get(type);
+    if (!definition || !Array.isArray(parameters)) throw new Error(label + ' has an unsupported action type');
+    const fields = new Map(parameters.map(item => {
+      if (!isRecord(item) || typeof item.label !== 'string') throw new Error(label + ' has invalid parameters');
+      return [item.label.toLowerCase(), item.value];
+    }));
+    const imported = action('', type);
+    for (const [key, , fallback] of definition.fields) {
+      const legacyKey = type === 'SampleLoop' && key === 'solution' ? 'inject'
+        : key === 'charge' ? 'uamps' : key === 'samples' ? 'sample' : key.toLowerCase();
+      if (!fields.has(legacyKey)) continue;
+      const value = fields.get(legacyKey);
+      if (key === 'options') {
+        const entries = (Array.isArray(value) ? value : [value]).filter(entry => entry && entry !== "''");
+        if (entries.some(entry => typeof entry !== 'string' || !/^(?:\s*,?\s*)(?:[A-Za-z_]\w*\s*=|\*\*)/.test(entry))) {
+          throw new Error(label + ' has legacy options that are not Python keyword arguments.');
+        }
+        imported.options = entries.join(', ');
+        continue;
+      }
+      imported[key] = key === 'samples' ? (Array.isArray(value) ? value : String(value).split(',')).map(title => String(title).trim())
+        : typeof fallback === 'boolean' ? String(value).toLowerCase() === 'true'
+        : typeof fallback === 'string' && value != null ? String(value) : value;
+    }
+    if (definition.angle) {
+      const angles = fields.get('angles'), charges = fields.get('uamps');
+      if (!Array.isArray(angles) || !Array.isArray(charges) || angles.length !== charges.length) {
+        throw new Error(label + ' needs matching lists of angles and charges.');
+      }
+      imported.runs = angles.map((angle, index) => ({angle, charge: charges[index]}));
+    }
+    if (type === 'ContrastChange' && !fields.has('contrast')) {
+      ['concA', 'concB', 'concC', 'concD'].forEach(key => { imported[key] = fields.get(key.toLowerCase()) ?? ''; });
+      delete imported.contrast;
+    }
+    return imported;
+  });
+  const converted = {version: 1, instrument: 'INTER', current: '', samples, actions};
+  migrateContrasts(converted);
+  checkShape(converted);
+  return converted;
+}
+function migrateContrasts(candidate) {
+  if (Object.hasOwn(candidate, 'contrasts') || !Array.isArray(candidate.actions)) return;
+  candidate.contrasts = defaultContrasts();
+  const existing = new Map(candidate.contrasts.map(row => [row.composition, row.name]));
+  for (const action of candidate.actions) {
+    if (!isRecord(action) || action.type !== 'ContrastChange' || Object.hasOwn(action, 'contrast')) continue;
+    const keys = ['concA', 'concB', 'concC', 'concD'];
+    const composition = '[' + keys.map(key => action[key] ?? '').join(', ') + ']';
+    if (!existing.has(composition)) {
+      const name = 'Contrast_' + (candidate.contrasts.length - 2);
+      candidate.contrasts.push({name, composition});
+      existing.set(composition, name);
+    }
+    action.contrast = existing.get(composition);
+    for (const key of keys) delete action[key];
+  }
+}
+function checkShape(candidate) {
+  if (candidate.version !== 1) throw new Error('Unsupported plan version');
+  if (!instrumentRates.has(candidate.instrument)) throw new Error('Choose a supported instrument');
+  if (!Array.isArray(candidate.samples) || !Array.isArray(candidate.actions)) {
+    throw new Error('Samples and actions must be lists');
+  }
+  if (Object.hasOwn(candidate, 'generator') && !isRecord(candidate.generator)) {
+    throw new Error('Sample generator defaults must be an object');
+  }
+  if (!Array.isArray(candidate.contrasts) || candidate.contrasts.some(row =>
+    !isRecord(row) || typeof row.name !== 'string' || typeof row.composition !== 'string')) {
+    throw new Error('Contrasts must have a name and a composition list.');
+  }
+  for (const sample of candidate.samples) {
+    if (!isRecord(sample) || typeof sample.title !== 'string') throw new Error('Sample titles must be text');
+  }
+  for (const row of candidate.actions) {
+    const definition = isRecord(row) && definitions.get(actionType(row));
+    if (!definition) throw new Error('Unknown action type');
+    for (const [key, label, fallback, kind] of definition.fields) {
+      const value = key === 'options' && !Object.hasOwn(row, key) ? '' : row[key];
+      const valid = kind === 'samples' ? Array.isArray(value) && value.every(title => typeof title === 'string')
+        : typeof fallback === 'boolean' ? typeof value === 'boolean'
+        : typeof value === 'string' || ((typeof fallback === 'number' || kind === 'number') && typeof value === 'number');
+      if (!valid) throw new Error(actionType(row) + ' has an invalid ' + label + ' field');
+    }
+    if (definition.angle && (!Array.isArray(row.runs) || row.runs.some(pair =>
+      !isRecord(pair) || !Object.hasOwn(pair, 'angle') ||
+      !['charge', 'seconds'].includes(pair.countMode ?? 'charge')))) {
+      throw new Error('Each pair needs an angle and a supported count mode');
+    }
+  }
+}
+function pythonString(value) {
+  // Escape Unicode code points explicitly, including astral characters and surrogates.
+  let literal = "'";
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    if (char === "'" || char === "\\") literal += "\\" + char;
+    else if (code >= 32 && code <= 126) literal += char;
+    else if (code <= 0xffff) literal += "\\u" + code.toString(16).padStart(4, '0');
+    else literal += "\\U" + code.toString(16).padStart(8, '0');
+  }
+  return literal + "'";
+}
+function writeAction(row, label, names, contrasts, rate, instrument, lines) {
+  const type = actionType(row);
+  const fail = message => { throw new Error(label + ' ' + message); };
+  const value = key => number(row[key], label + ' ' + key);
+  const positive = key => {
+    const result = value(key);
+    if (result <= 0) fail('needs a positive ' + key);
+    return result;
+  };
+  const sampleName = title => {
+    const name = names.get(title.trim());
+    if (!name) fail('needs a sample from the table');
+    return name;
+  };
+  const emit = (command, args, indent = '    ') => lines.push(indent + command + '(' + args.join(', ') + ')');
+  const contrast = name => {
+    const key = name.trim();
+    if (!contrasts.has(key)) fail('needs a contrast from the Contrasts table');
+    return key;
+  };
+  const options = row.options?.trim().replace(/^,\s*/, '');
+  const extra = options ? [options] : [];
+  const injection = (name, indent) => {
+    const flow = positive('flow'), volume = positive('volume');
+    emit('inject', [name, contrast(row.solution), 'flow=' + flow, 'volume=' + volume,
+      ...(row.wait ? ['wait=True'] : [])], indent);
+    return row.wait ? volume / flow : 0;
+  };
+  lines.push('');
+  if (definitions.get(type).angle) {
+    if (!row.runs.length) fail('needs at least one angle and count');
+    if (/(?:^|,)\s*count_(?:uamps|seconds)\s*=/.test(options ?? '')) fail('sets a count in Options. Use the count fields instead.');
+    const loop = type === 'SampleLoop';
+    if (loop && /(?:^|,)\s*mode\s*=/.test(options ?? '')) fail('uses the fixed NR mode for a sample loop.');
+    if (loop && !row.samples.length) fail('needs at least one sample');
+    const name = loop ? 'sample' : sampleName(row.sample);
+    const indent = loop ? '        ' : '    ';
+    if (loop) lines.push('    for sample in [' + row.samples.map(sampleName).join(', ') + ']:');
+    lines.push(indent + name + '.subtitle = ' + pythonString(row.subtitle));
+    let minutes = 0;
+    for (const run of row.runs) {
+      const angle = number(run.angle, label + ' angle');
+      const mode = run.countMode ?? 'charge';
+      const timed = mode === 'seconds';
+      const count = number(run[mode], label + (timed ? ' seconds' : ' charge'));
+      if (angle <= 0 || angle > 5 || count <= 0) fail('needs angles above 0° and at most 5° and positive counts');
+      minutes += timed ? count / 60 : count / rate * 60;
+      const countKeyword = timed ? 'count_seconds=' : 'count_uamps=';
+      emit(type === 'RunAngles_SM' ? 'run_angle_SM' : 'run_angle', [name, angle, countKeyword + count,
+        ...(loop ? ["mode='NR'"] : []), ...extra], indent);
+    }
+    if (!loop) return minutes;
+    return (minutes + (noLoopInjection(row) ? 0 : injection(name, indent))) * row.samples.length;
+  }
+
+  switch (type) {
+    case 'Inject':
+      return injection(sampleName(row.sample));
+    case 'ContrastChange': {
+      const flow = positive('flow'), volume = positive('volume');
+      const sample = sampleName(row.sample);
+      const args = instrument === 'INTER' ? [sample, contrast(row.contrast), 'flow=' + flow, 'volume=' + volume]
+        : [sample + '.valve', contrast(row.contrast), flow, volume];
+      emit('contrast_change', [...args, ...(row.wait ? ['wait=True'] : [])]);
+      return row.wait ? volume / flow : 0;
+    }
+    case 'Transmission':
+    case 'Transmission_SM': {
+      const charge = positive('charge');
+      const sm = type === 'Transmission_SM';
+      const args = [sampleName(row.sample), pythonString(row.subtitle), 'count_uamps=' + charge];
+      const fields = sm ? ['at_angle', 'osc_gap', 'smangle', 'height_offset', 'vgaps'] : ['at_angle', 'osc_gap'];
+      for (const key of ['count_uamps', ...fields]) {
+        if (new RegExp('(?:^|,)\\s*' + key + '\\s*=').test(options ?? '')) {
+          fail('sets ' + key + ' in Options. Use its dedicated field instead.');
+        }
+      }
+      for (const key of fields) {
+        if (key === 'vgaps') {
+          if (row.vgaps.trim()) args.push('vgaps=' + row.vgaps.trim());
+        } else if (key !== 'osc_gap' || row.osc_gap !== '') {
+          args.push(key + '=' + (key === 'osc_gap' ? positive(key) : value(key)));
+        }
+      }
+      emit(sm ? 'transmission_SM' : 'transmission', [...args, ...extra]);
+      return charge / rate * 60;
+    }
+    case 'GoToPressure':
+      emit('go_to_pressure', [value('pressure'), positive('speed'), ...(row.hold ? [] : ['hold=False']),
+        ...(row.wait ? [] : ['wait=False'])]);
+      return 0;
+    case 'GoToArea':
+      emit('go_to_area', [positive('area'), positive('speed'), ...(row.wait ? [] : ['wait=False'])]);
+      return 0;
+    case 'SetJulabo': {
+      const temperature = value('temperature');
+      if (temperature <= 0 || temperature >= 90) fail('needs a temperature between 0 and 90 °C');
+      const limits = [];
+      if (row.lowLimit !== '' || row.highLimit !== '') {
+        const low = value('lowLimit'), high = value('highLimit');
+        if (!(low < temperature && temperature < high)) fail('needs limits that bracket the temperature');
+        limits.push('lowLimit=' + low, 'highLimit=' + high);
+      }
+      emit('g.cset', ['g.Julabo01_T_SP', temperature, ...limits]);
+      return 0;
+    }
+    default:
+      fail('has an unsupported action type');
+  }
+}
+const reservedContrastNames = new Set((
+  'False None True and as assert async await break class continue def del elif else except finally for from ' +
+  'global if import in is lambda nonlocal not or pass raise return try while with yield __debug__ ' +
+  'sys g DryRun SampleGenerator runscript dry_run samples sample run_angle run_angle_SM inject ' +
+  'contrast_change transmission transmission_SM go_to_pressure go_to_area hasattr print divmod int hours minutes'
+).split(' '));
+
+function inspectPlan(candidate, forPlayback = false) {
+  checkShape(candidate);
+  const rate = !Object.hasOwn(candidate, 'current') || candidate.current === ''
+    ? instrumentRates.get(candidate.instrument) : number(candidate.current, 'Beam current');
+  if (rate <= 0) throw new Error('Beam current must be positive');
+  if (!candidate.actions.length) throw new Error('Add at least one action');
+  const generator = Object.fromEntries(generatorFields.map(([key, label, fallback]) =>
+    [key, number(candidate.generator?.[key] ?? fallback, 'Generator ' + label)]));
+  const generatorArgs = [...geometry.map(([key]) => key), 'sample_length'].map(key => key + '=' + generator[key]);
+  const gaps = ['S1HG', 'S2HG', 'S3HG'].map(key => pythonString(key) + ': ' + generator[key]);
+  const lines = [
+    'import sys',
+    '',
+    "sys.path.insert(0, r'C:\\Instrument\\scripts')",
+    'from technique.reflectometry import *',
+    ...(candidate.actions.some(row => actionType(row) === 'SetJulabo') ? ['from genie_python import genie as g'] : []),
+    '',
+    '',
+    'def runscript(dry_run=False):',
+    '    DryRun.dry_run = dry_run',
+    '    DryRun.run_time = 0',
+    "    if hasattr(DryRun, 'counter'):",
+    '        DryRun.counter = 0',
+    "    if hasattr(DryRun, 'buffer_volumes'):",
+    '        DryRun.buffer_volumes = [0, 0, 0, 0]',
+    '',
+    '    samples = SampleGenerator(',
+    '        ' + generatorArgs.join(',\n        ') + ',',
+    '        hgaps={' + gaps.join(', ') + '},',
+    '    )',
+    ''
+  ];
+  const contrasts = new Set();
+  const contrastVariables = new Set();
+  for (const [index, row] of candidate.contrasts.entries()) {
+    const label = 'Contrast ' + (index + 1);
+    if (!row.name.trim() || contrasts.has(row.name.trim())) throw new Error(label + ' needs a unique, non-empty name');
+    const text = row.composition.trim();
+    const parts = (text.startsWith('[') && text.endsWith(']') ? text.slice(1, -1) : text).split(',');
+    if (parts.length !== 4) throw new Error(label + ' needs four percentages in A, B, C, D order');
+    const amounts = parts.map(part => number(part, label + ' percentage'));
+    if (amounts.some(amount => amount < 0) || Math.abs(amounts.reduce((sum, amount) => sum + amount, 0) - 100) > 1e-8) {
+      throw new Error(label + ' needs non-negative concentrations adding up to 100%');
+    }
+    const name = row.name.trim();
+    const identifier = name.normalize('NFKC');
+    if (!/^[_\p{XID_Start}]\p{XID_Continue}*$/u.test(name)) {
+      throw new Error(label + ' name must be a valid Python variable, for example ' + "'Mix_A'.");
+    }
+    if (reservedContrastNames.has(identifier) || /^sample_\d+$/.test(identifier)) {
+      throw new Error(label + ' name is reserved in the generated script.');
+    }
+    if (contrastVariables.has(identifier)) throw new Error(label + ' name duplicates another Python variable.');
+    contrastVariables.add(identifier);
+    contrasts.add(name);
+    lines.push('    ' + name + ' = [' + amounts.join(', ') + ']');
+  }
+  if (contrasts.size) lines.push('');
+  const names = new Map();
+  candidate.samples.forEach((sample, index) => {
+    const title = sample.title.trim(), name = 'sample_' + (index + 1);
+    if (!title || names.has(title)) throw new Error('Sample ' + (index + 1) + ' needs a unique, non-empty title');
+    names.set(title, name);
+    const settings = geometry.filter(([key]) => sample[key] !== '' && sample[key] != null)
+      .map(([key]) => key + '=' + number(sample[key], 'Sample ' + (index + 1) + ' ' + key));
+    const args = ['title=' + pythonString(title), ...settings];
+    lines.push('    ' + name + ' = samples.new_sample(' + args.join(', ') + ')');
+  });
+  const setup = forPlayback ? lines.slice() : null;
+  const playbackRows = [];
+  const durations = candidate.actions.map((row, index) => {
+    const actionLines = forPlayback ? [] : lines;
+    const minutes = writeAction(row, 'Action ' + (index + 1), names, contrasts, rate, candidate.instrument, actionLines);
+    if (forPlayback) {
+      playbackRows.push({
+        label: actionType(row) + ' · ' + actionSummary(row),
+        source: [...setup, ...actionLines, '', 'runscript()', ''].join('\n'),
+        seconds: minutes * 60
+      });
+    }
+    return minutes;
+  });
+  const minutes = durations.reduce((total, value) => total + value, 0);
+  if (!Number.isFinite(minutes)) throw new Error('Beam current and charges produce an estimate outside the supported range');
+  lines.push('', '    if dry_run:',
+    '        hours, minutes = divmod(int(DryRun.run_time), 60)',
+    '        print(f"Total time: {hours}h {minutes:02d}min")',
+    "        if hasattr(DryRun, 'buffer_volumes'):",
+    '            print(f"Volumes used for contrast changes: {DryRun.buffer_volumes} mL")',
+    '        return DryRun.run_time', '');
+  if (forPlayback) return {rows: playbackRows};
+  return {source: lines.join('\n'), durations, minutes, rate};
+}
+function restoreDraft() {
+  try {
+    const saved = localStorage.getItem(draftStorageKey);
+    if (saved !== null) plan = importPlan(JSON.parse(saved));
+  } catch {
+    $('draft-status').textContent = 'Could not restore the browser draft. Use Import JSON to reopen a saved plan.';
+  }
+  lastDraft = JSON.stringify(plan);
+}
+function saveDraft() {
+  const draft = JSON.stringify(plan);
+  if (draft === lastDraft) return;
+  try {
+    localStorage.setItem(draftStorageKey, draft);
+    lastDraft = draft;
+    $('draft-status').textContent = '';
+  } catch {
+    $('draft-status').textContent = 'Could not save the browser draft. Use Download JSON before refreshing.';
+  }
+}
+function queueCheck() {
+  saveDraft();
+  clearTimeout(ibexTimer);
+  clearTimeout(timer);
+  $('export').disabled = true;
+  updatePlaybackControls();
+  $('save-ibex').disabled = true;
+  $('estimate').textContent = '';
+  $('message').textContent = '';
+  const workflow = analyseWorkflow();
+  plan.actions.forEach((action, index) => {
+    const group = $('action-tree').tBodies[index];
+    for (const control of group.querySelectorAll('[data-loop-injection]')) {
+      control.disabled = noLoopInjection(action);
+    }
+    const summary = group.querySelector('.summary');
+    const analysis = workflow[index];
+    const description = actionSummary(action);
+    summary.title = [description, analysis.note, ...analysis.warnings].filter(Boolean).join('\n');
+    const warning = analysis.warnings.length ? element('span', 'Review') : '';
+    if (warning) {
+      warning.className = 'workflow-warning';
+      warning.title = analysis.warnings.join('\n');
+    }
+    summary.replaceChildren(sampleMarkers(action.samples ?? [action.sample]), warning,
+      [description, analysis.note].filter(Boolean).join(' · '));
+    showWorkflow(group, action, analysis);
+    $(`duration-${index}`).textContent = '—';
+    const status = $(`status-${index}`);
+    status.textContent = '—';
+    status.classList.remove('invalid');
+  });
+  $('preview').textContent = 'Checking plan…';
+  timer = setTimeout(() => {
+    try {
+      const result = inspectPlan(plan);
+      source = result.source;
+      $('preview').textContent = source;
+      const minutes = Math.round(result.minutes);
+      const hours = String(Math.floor(minutes / 60)).padStart(2, '0');
+      const remainder = String(minutes % 60).padStart(2, '0');
+      $('estimate').replaceChildren(`Total ${hours}:${remainder} `, element('small', `(hh:mm) · ${result.rate} µA`));
+      result.durations.forEach((minutes, index) => {
+        $(`duration-${index}`).textContent = minutes.toFixed(1);
+        $(`status-${index}`).textContent = 'OK';
+      });
+      $('export').disabled = false;
+      updatePlaybackControls();
+      updateIbexButton();
+      scheduleIbexAutosave();
+    } catch (error) {
+      $('message').textContent = error.message;
+      const actionIndex = /^Action (\d+)/.exec(error.message);
+      if (actionIndex) {
+        const status = $(`status-${Number(actionIndex[1]) - 1}`);
+        if (status) {
+          status.textContent = 'Fix';
+          status.classList.add('invalid');
+        }
+      }
+      $('preview').textContent = 'Resolve the plan error to generate Python.';
+    }
+  }, 180);
+}
+function download(name, content, type) {
+  const link = element('a');
+  link.href = URL.createObjectURL(new Blob([content], {type}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+$('instrument').onchange = event => { plan.instrument = event.target.value; queueCheck(); };
+$('current').oninput = event => { plan.current = event.target.value; queueCheck(); };
+function setReferencePanel(panel, open) {
+  const label = panel === 'samples' ? 'sample table' : 'contrasts';
+  const toggle = $('toggle-' + panel);
+  $(panel + '-panel').hidden = !open;
+  toggle.textContent = open ? '▾' : '▸';
+  toggle.title = (open ? 'Collapse ' : 'Expand ') + label;
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.setAttribute('aria-expanded', String(open));
+}
+for (const panel of ['samples', 'contrasts']) {
+  $('toggle-' + panel).onclick = () => setReferencePanel(panel, $(panel + '-panel').hidden);
+}
+$('add-sample').onclick = () => {
+  setReferencePanel('samples', true);
+  let index = plan.samples.length + 1;
+  while (plan.samples.some(row => row.title === `S${index}`)) index++;
+  plan.samples.push(sample(`S${index}`));
+  render();
+};
+function insertAction(index, type = $('palette').value, title = plan.samples[0]?.title ?? '') {
+  const item = action(title, type);
+  const key = contrastKey(item);
+  if (key && !plan.contrasts.some(row => row.name === item[key])) {
+    item[key] = plan.contrasts.find(row => row.name.trim())?.name ?? (type === 'SampleLoop' ? 'None' : '');
+  }
+  expanded.add(item);
+  if (typeof item.subtitle === 'string' && !item.subtitle.trim()) {
+    item.subtitle = analyseWorkflow([...plan.actions.slice(0, index), item]).at(-1).suggestion;
+  }
+  plan.actions.splice(index, 0, item);
+  renderActions();
+  $('action-tree').tBodies[index].querySelector('.toggle').focus();
+}
+$('add-contrast').onclick = () => {
+  setReferencePanel('contrasts', true);
+  let index = plan.contrasts.length + 1;
+  while (plan.contrasts.some(row => row.name.trim() === 'Contrast_' + index)) index++;
+  plan.contrasts.push({name: 'Contrast_' + index, composition: '[100, 0, 0, 0]'});
+  renderContrasts();
+  refreshContrastOptions();
+  queueCheck();
+  $('contrasts').lastElementChild.querySelector('input').focus();
+};
+for (const type of definitions.keys()) $('palette').append(new Option(type, type));
+$('add-action').onclick = () => insertAction(plan.actions.length);
+for (const [id, open] of [['expand-all', true], ['collapse-all', false]]) {
+  $(id).onclick = () => plan.actions.forEach((action, index) => {
+    const group = $('action-tree').tBodies[index];
+    setActionExpanded(action, group, group.querySelector('.toggle'), open);
+  });
+}
+const resizeHandle = $('resize-parameters');
+const parametersHeading = resizeHandle.parentElement;
+const parametersWidth = () => Math.round(parametersHeading.getBoundingClientRect().width);
+const minParametersWidth = 120;
+const maxParametersWidth = 1600;
+function resizeParameters(width) {
+  const clamped = Math.min(maxParametersWidth, Math.max(minParametersWidth, width));
+  $('action-tree').style.setProperty('--parameters-width', clamped + 'px');
+  resizeHandle.setAttribute('aria-valuenow', clamped);
+}
+resizeHandle.setAttribute('aria-valuemin', minParametersWidth);
+resizeHandle.setAttribute('aria-valuemax', maxParametersWidth);
+new ResizeObserver(() => resizeHandle.setAttribute('aria-valuenow', parametersWidth())).observe(parametersHeading);
+let resizeStart;
+resizeHandle.onpointerdown = event => {
+  if (event.button !== 0) return;
+  resizeStart = {x: event.clientX, width: parametersWidth()};
+  resizeHandle.setPointerCapture(event.pointerId);
+};
+resizeHandle.onpointermove = event => {
+  if (resizeStart) resizeParameters(resizeStart.width + event.clientX - resizeStart.x);
+};
+resizeHandle.onlostpointercapture = () => { resizeStart = undefined; };
+resizeHandle.onkeydown = event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  resizeParameters(parametersWidth() + (event.key === 'ArrowLeft' ? -16 : 16));
+};
+const tableDivider = $('resize-tables');
+const referenceTables = tableDivider.parentElement;
+function resizeTables(share) {
+  const minimum = Number(tableDivider.getAttribute('aria-valuemin'));
+  const maximum = Number(tableDivider.getAttribute('aria-valuemax'));
+  const value = Math.round(Math.min(maximum, Math.max(minimum, share)));
+  referenceTables.style.setProperty('--sample-share', value + 'fr');
+  referenceTables.style.setProperty('--contrast-share', (100 - value) + 'fr');
+  tableDivider.setAttribute('aria-valuenow', value);
+}
+tableDivider.onpointerdown = event => {
+  if (event.button === 0) tableDivider.setPointerCapture(event.pointerId);
+};
+tableDivider.onpointermove = event => {
+  if (!tableDivider.hasPointerCapture(event.pointerId)) return;
+  const bounds = referenceTables.getBoundingClientRect();
+  const dividerWidth = tableDivider.offsetWidth;
+  resizeTables((event.clientX - bounds.left - dividerWidth / 2) / (bounds.width - dividerWidth) * 100);
+};
+tableDivider.onkeydown = event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  const share = Number(tableDivider.getAttribute('aria-valuenow'));
+  resizeTables(share + (event.key === 'ArrowLeft' ? -2 : 2));
+};
+$('export').onclick = () => download('reflectometry.py', source, 'text/x-python');
+const ibexPath = $('ibex-path');
+const ibexAutosave = $('ibex-autosave');
+const ibexPathKey = 'pyscriptmaker.ibex-script-path';
+let ibexTimer, lastAutosaveAttempt, editingIbexPath = false;
+if (!$('ibex-controls').hidden) {
+  try {
+    if (!ibexPath.value) ibexPath.value = localStorage.getItem(ibexPathKey) ?? '';
+  } catch {
+    // Saving still works when browser storage is unavailable.
+  }
+}
+ibexAutosave.checked = false;
+function ibexReady() {
+  return !$('ibex-controls').hidden && !$('export').disabled && Boolean(ibexPath.value.trim());
+}
+function updateIbexButton() {
+  $('save-ibex').disabled = savingIbex || !ibexReady();
+}
+function scheduleIbexAutosave() {
+  clearTimeout(ibexTimer);
+  if (ibexAutosave.checked && !editingIbexPath && !savingIbex && ibexReady()) {
+    ibexTimer = setTimeout(() => saveIbex(true), 800);
+  }
+}
+async function saveIbex(automatic = false) {
+  if (!ibexReady() || savingIbex || (automatic && (!ibexAutosave.checked || editingIbexPath))) return;
+  clearTimeout(ibexTimer);
+  const path = ibexPath.value.trim();
+  const body = JSON.stringify({path, source});
+  if (automatic && body === lastAutosaveAttempt) return;
+  lastAutosaveAttempt = body;
+  savingIbex = true;
+  updateIbexButton();
+  const status = $('ibex-status');
+  status.textContent = 'Saving IBEX script…';
+  try {
+    const response = await fetch('/save-ibex', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body
+    });
+    if (!response.headers.get('Content-Type')?.startsWith('application/json')) {
+      throw new Error('Open the editor from the local server to save the IBEX script.');
+    }
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    status.textContent = (automatic ? 'Autosaved to ' : 'Saved to ') + result.path;
+    try {
+      localStorage.setItem(ibexPathKey, path);
+    } catch {
+      // The file has already been saved.
+    }
+  } catch (error) {
+    status.textContent = 'Save failed. ' + error.message;
+  } finally {
+    savingIbex = false;
+    updateIbexButton();
+    scheduleIbexAutosave();
+  }
+}
+ibexPath.oninput = () => {
+  editingIbexPath = true;
+  clearTimeout(ibexTimer);
+  updateIbexButton();
+};
+ibexPath.onblur = () => {
+  editingIbexPath = false;
+  scheduleIbexAutosave();
+};
+ibexAutosave.onchange = () => {
+  lastAutosaveAttempt = undefined;
+  scheduleIbexAutosave();
+};
+$('save-ibex').onclick = () => saveIbex();
+$('test-nicos').onclick = async () => {
+  const button = $('test-nicos');
+  const status = $('nicos-status');
+  const localInstructions = 'Open PyScriptMaker through server.py. Use --nicos-local on NDXINTER or --nicos-bridge on NDLINTER1.';
+  if (location.protocol === 'file:') {
+    status.textContent = localInstructions;
+    return;
+  }
+  button.disabled = true;
+  status.textContent = 'Checking the NICOS queue on NDXINTER…';
+  try {
+    const response = await fetch('/nicos-status', {cache: 'no-store'});
+    if (!response.headers.get('Content-Type')?.startsWith('application/json')) {
+      throw new Error(localInstructions);
+    }
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    const idle = result.status[0] === -1 && result.status[1] === -1;
+    const current = idle ? 'Idle' : (result.script_name || 'Execution status ' + result.status[0]);
+    status.textContent = 'Connected · NICOS ' + result.daemon_version + ' · ' + current +
+      ' · ' + result.pending_count + ' pending' + (result.mode ? ' · ' + result.mode : '');
+  } catch (error) {
+    status.textContent = 'Connection test failed. ' + (error instanceof TypeError ? localInstructions : error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+$('queue-nicos-test').onclick = async () => {
+  const button = $('queue-nicos-test');
+  const status = $('nicos-queue-status');
+  button.disabled = true;
+  status.textContent = 'Sending two print-only requests to NICOS…';
+  try {
+    const response = await fetch('/nicos-queue-test', {method: 'POST'});
+    const result = await response.json();
+    if (!response.ok) {
+      status.textContent = result.error;
+      return;
+    }
+    status.textContent = 'NICOS accepted ' + result.requests.map(request =>
+      request.name + ' [ID ' + String(request.id) + ']').join(' and ') + '. Check the IBEX Script Server output.';
+  } catch {
+    status.textContent = 'Could not confirm submission. Check the IBEX Script Server queue and output before retrying.';
+  } finally {
+    button.disabled = false;
+  }
+};
+let playbackState, playbackBusy = false, playbackRevision = 0;
+const playControls = ['play', 'pause', 'stop', 'rewind'];
+function updatePlaybackControls() {
+  const state = playbackState?.state;
+  const enabled = {
+    play: state === 'paused' || (state === 'ready' && !$('export').disabled),
+    pause: state === 'playing',
+    stop: ['playing', 'pausing', 'paused'].includes(state),
+    rewind: playbackState?.can_rewind
+  };
+  for (const command of playControls) $('playback-' + command).disabled = playbackBusy || !enabled[command];
+  $('playback-play').textContent = state === 'paused' ? 'Play (resume)' : 'Play';
+}
+function playbackTime(seconds) {
+  const rounded = Math.ceil(seconds);
+  return [Math.floor(rounded / 3600), Math.floor(rounded / 60) % 60, rounded % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+}
+function showPlayback(snapshot) {
+  playbackState = snapshot;
+  $('playback-status').textContent = snapshot.message;
+  const completed = snapshot.rows.filter(row => row.state === 'complete').length;
+  const daemon = snapshot.daemon;
+  const states = {'-2': 'error', '-1': 'idle', 0: 'running', 1: 'paused', 2: 'stopping'};
+  const queue = daemon ? ' · NICOS ' + (states[daemon.code] ?? 'status ' + daemon.code) +
+    ' · ' + daemon.pending + ' pending in NICOS' : '';
+  $('playback-progress').textContent = snapshot.rows.length
+    ? completed + '/' + snapshot.rows.length + ' rows complete · Est. remaining ' +
+      playbackTime(snapshot.remaining_seconds) + queue
+    : 'Play sends the current plan to NICOS. Pause and Stop take effect after the dispatched row.';
+  const details = $('playback-detail');
+  if (details.hidden && snapshot.rows.length) details.open = true;
+  details.hidden = !snapshot.rows.length;
+  const rows = snapshot.rows.map(row => {
+    const item = element('li', row.state + ' · ' + row.label + (row.id ? ' [ID ' + row.id + ']' : ''));
+    if (['sending', 'queued', 'running'].includes(row.state)) item.className = 'current';
+    return item;
+  });
+  $('playback-rows').replaceChildren(...rows);
+  updatePlaybackControls();
+}
+async function readPlayback() {
+  const instructions = 'Playback is available in the local editor on NDXINTER. Open http://127.0.0.1:8765 after starting the updated server.py with --nicos-local.';
+  if (location.protocol === 'file:') {
+    $('playback-status').textContent = instructions;
+    return;
+  }
+  if (!playbackBusy) {
+    const revision = playbackRevision;
+    try {
+      const response = await fetch('/nicos-playback', {cache: 'no-store'});
+      if ([403, 404, 405].includes(response.status) ||
+          !response.headers.get('Content-Type')?.startsWith('application/json')) {
+        if (revision === playbackRevision) {
+          playbackState = undefined;
+          $('playback-status').textContent = instructions;
+          updatePlaybackControls();
+          return;
+        }
+      }
+      const payload = await response.json();
+      if (revision === playbackRevision) {
+        if (!response.ok) throw new Error(payload.error);
+        showPlayback(payload);
+      }
+    } catch {
+      if (revision === playbackRevision) {
+        playbackState = undefined;
+        $('playback-status').textContent = 'Playback status is unavailable. Check the local server and IBEX.';
+        updatePlaybackControls();
+      }
+    }
+  }
+  setTimeout(readPlayback, 750);
+}
+async function sendPlayback(command) {
+  if (playbackBusy) return;
+  playbackBusy = true;
+  playbackRevision++;
+  updatePlaybackControls();
+  try {
+    const body = command === 'play' && playbackState?.state !== 'paused'
+      ? {command, ...inspectPlan(plan, true)}
+      : {command};
+    const response = await fetch('/nicos-playback', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error);
+    showPlayback(payload);
+  } catch (error) {
+    $('playback-status').textContent = error.message;
+  } finally {
+    playbackBusy = false;
+    updatePlaybackControls();
+  }
+}
+for (const command of playControls) $('playback-' + command).onclick = () => sendPlayback(command);
+readPlayback();
+$('save').onclick = () => download('reflectometry.json', JSON.stringify(plan, null, 2), 'application/json');
+$('import').onclick = () => $('file').click();
+$('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 1_000_000) throw new Error('Plan must be under 1 MB');
+    const body = await file.text();
+    if (body.trimStart().startsWith('<')) {
+      throw new Error('This file contains XML or HTML. Choose a PyScriptMaker plan saved as JSON.');
+    }
+    let imported;
+    try {
+      imported = JSON.parse(body);
+    } catch {
+      throw new Error('This file is not valid JSON. Choose a PyScriptMaker plan saved as JSON.');
+    }
+    plan = importPlan(imported);
+    bulkEditedActions = new WeakSet();
+    $('bulk-status').textContent = '';
+    render();
+  } catch (error) {
+    $('message').textContent = error.message;
+  } finally {
+    event.target.value = '';
+  }
+};
+for (const label of ['#', 'Sample / Title', ...geometry.map(([, label]) => label), 'Edit']) {
+  const heading = cell($('sample-headings'), label, 'th');
+  heading.scope = 'col';
+  if (label.includes(' offset') || label === 'Coarse height') {
+    const [top, bottom] = label.split(' ');
+    heading.replaceChildren(top, element('br'), bottom);
+    heading.setAttribute('aria-label', label);
+  }
+}
+restoreDraft();
+render();
+</script>
+</body>
+</html>
