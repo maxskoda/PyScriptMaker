@@ -774,35 +774,58 @@ function differentValve(candidate, first, second) {
   const a = sampleValve(candidate, first), b = sampleValve(candidate, second);
   return Number.isInteger(a) && a > 0 && Number.isInteger(b) && b > 0 && a !== b;
 }
+function measurementOutlastsPump(measurement, pump) {
+  // Treat round-off from the charge and flow conversions as equal durations.
+  return measurement - pump > Number.EPSILON * Math.max(measurement, pump) * 4;
+}
 function scheduleOverlappedExchanges(candidate, actions) {
   const estimate = inspectPlan({...candidate, actions});
-  const remaining = actions.map((row, index) => ({row, minutes: estimate.durations[index]}));
   const scheduled = [];
-  while (remaining.length) {
-    const {row} = remaining.shift();
-    if (row.type !== 'ContrastChange') {
-      scheduled.push(row);
-      continue;
-    }
-    const exchangeMinutes = number(row.volume, 'Exchange volume') / number(row.flow, 'Exchange flow');
-    const blocked = [row.sample];
-    let filler;
-    for (let index = 0; index < remaining.length; index++) {
-      const item = remaining[index], next = item.row;
-      if (next.type === 'SetJulabo') break;
-      if (next.type === 'RunAngles' && item.minutes > exchangeMinutes &&
-          blocked.every(title => differentValve(candidate, title, next.sample))) {
-        filler = remaining.splice(index, 1)[0].row;
-        break;
+  const byValve = new Map();
+
+  function schedulePhase() {
+    while (byValve.size) {
+      const heads = [...byValve.values()].map(queue => queue[0]).sort((a, b) => a.index - b.index);
+      const first = heads[0];
+      const partner = heads.slice(1).find(other => {
+        if (Boolean(first.exchange) === Boolean(other.exchange)) return false;
+        const pumping = first.exchange ? first : other;
+        const measuring = first.exchange ? other : first;
+        return differentValve(candidate, pumping.row.sample, measuring.row.sample) &&
+          measurementOutlastsPump(measuring.minutes, pumping.pumpMinutes);
+      });
+      let measurement = first;
+      if (partner) {
+        measurement = first.exchange ? partner : first;
+        const pumping = first.exchange ? first : partner;
+        scheduled.push({...pumping.exchange, wait: false, overlap: true});
+        pumping.exchange = undefined;
+      } else if (first.exchange) {
+        scheduled.push({...first.exchange, wait: true});
       }
-      blocked.push(next.sample);
-    }
-    if (filler) {
-      scheduled.push({...row, wait: false, overlap: true}, filler);
-    } else {
-      scheduled.push({...row, wait: true});
+      scheduled.push(measurement.row);
+      const queue = byValve.get(measurement.valve);
+      queue.shift();
+      if (!queue.length) byValve.delete(measurement.valve);
     }
   }
+
+  let exchange;
+  actions.forEach((row, index) => {
+    if (row.type === 'SetJulabo') {
+      schedulePhase();
+      scheduled.push(row);
+    } else if (row.type === 'ContrastChange') {
+      exchange = row;
+    } else {
+      const valve = sampleValve(candidate, row.sample);
+      if (!byValve.has(valve)) byValve.set(valve, []);
+      byValve.get(valve).push({row, valve, exchange, index, minutes: estimate.durations[index],
+        pumpMinutes: exchange ? Number(exchange.volume) / Number(exchange.flow) : 0});
+      exchange = undefined;
+    }
+  });
+  schedulePhase();
   return scheduled;
 }
 function invalidateConditionPreview() {
@@ -1800,7 +1823,7 @@ function validateExchangeOrder(candidate, durations) {
     const next = candidate.actions[index + 1];
     const pumpMinutes = number(row.volume, label + ' volume') / number(row.flow, label + ' flow');
     if (!next || actionType(next) !== 'RunAngles' || !differentValve(candidate, row.sample, next.sample) ||
-        durations[index + 1] <= pumpMinutes) {
+        !measurementOutlastsPump(durations[index + 1], pumpMinutes)) {
       throw new Error(label + ' pumps for ' + pumpMinutes.toFixed(1) +
         ' min. Put a longer measurement on a different valve immediately after it, or enable Wait.');
     }
