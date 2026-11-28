@@ -418,22 +418,99 @@ function defaultContrasts() {
   ];
 }
 const optionsField = ['options', 'Options', ''];
+// Register new actions here. Fields drive the editor, saved-plan validation, and the default summary.
+// Each writer validates values, emits Python, and returns estimated minutes.
+// Supply summary() to customize the row label or imports to add Python setup lines.
 const definitions = new Map(Object.entries({
-  RunAngles: {fields: [sampleField, subtitle, optionsField], angle: 0.7},
-  RunAngles_SM: {fields: [sampleField, subtitle, optionsField], angle: 0.8},
-  SampleLoop: {fields: [['samples', 'Samples', [], 'samples'], subtitle, ['solution', 'Inject', 'H2O', 'contrast'], ...flow, optionsField], angle: 0.7},
-  Inject: {fields: [sampleField, ['solution', 'Solution', 'D2O', 'contrast'], ...flow]},
-  ContrastChange: {fields: [sampleField, ['contrast', 'Contrast', 'D2O', 'contrast'], ...flow]},
-  Transmission: {fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 20],
-    ['at_angle', 'At angle (°)', 0.7], ['osc_gap', 'Oscillation gap', '', 'number'], optionsField]},
-  Transmission_SM: {fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 10],
-    ['at_angle', 'At angle (°)', 0.8], ['osc_gap', 'Oscillation gap', '', 'number'],
-    ['vgaps', 'Vertical gaps (Python dict)', ''], ['smangle', 'SM angle (°)', 0.75],
-    ['height_offset', 'Height offset', 90], optionsField]},
-  GoToPressure: {fields: [['pressure', 'Pressure', 20], ['speed', 'Speed (cm²/min)', 15], ['hold', 'Hold', true], ['wait', 'Wait', true]]},
-  GoToArea: {fields: [['area', 'Area (cm²)', 600], ['speed', 'Speed (cm²/min)', 15], ['wait', 'Wait', true]]},
-  SetJulabo: {fields: [['temperature', 'Temperature (°C)', 20], ['lowLimit', 'Low limit (°C)', '', 'number'],
-    ['highLimit', 'High limit (°C)', '', 'number']]}
+  RunAngles: {
+    fields: [sampleField, subtitle, optionsField], angle: 0.7,
+    write(row, context) { return writeAngles(row, context, 'run_angle'); }
+  },
+  RunAngles_SM: {
+    fields: [sampleField, subtitle, optionsField], angle: 0.8,
+    write(row, context) { return writeAngles(row, context, 'run_angle_SM'); }
+  },
+  SampleLoop: {
+    fields: [['samples', 'Samples', [], 'samples'], subtitle, ['solution', 'Inject', 'H2O', 'contrast'], ...flow, optionsField],
+    angle: 0.7,
+    summary(row) {
+      const fields = row.solution === 'None' ? this.fields.filter(field => !flow.includes(field)) : this.fields;
+      return summarizeFields(row, fields);
+    },
+    write(row, context) {
+      const {fail, options, sampleName, lines} = context;
+      if (!row.runs.length) fail('needs at least one angle and count');
+      validateAngleOptions(context);
+      if (/(?:^|,)\s*mode\s*=/.test(options ?? '')) fail('uses the fixed NR mode for a sample loop.');
+      if (!row.samples.length) fail('needs at least one sample');
+      lines.push('    for sample in [' + row.samples.map(sampleName).join(', ') + ']:');
+      const indent = '        ';
+      const minutes = writeAnglePairs(row, context, 'run_angle', 'sample', indent, ["mode='NR'"]);
+      const exchange = row.solution === 'None' ? 0 : writeInjection(row, context, 'sample', indent);
+      return (minutes + exchange) * row.samples.length;
+    }
+  },
+  Inject: {
+    fields: [sampleField, ['solution', 'Solution', 'D2O', 'contrast'], ...flow],
+    write(row, context) { return writeInjection(row, context, context.sampleName(row.sample)); }
+  },
+  ContrastChange: {
+    fields: [sampleField, ['contrast', 'Contrast', 'D2O', 'contrast'], ...flow],
+    write(row, {positive, sampleName, contrast, instrument, emit}) {
+      const flow = positive('flow'), volume = positive('volume');
+      const sample = sampleName(row.sample);
+      const args = instrument === 'INTER' ? [sample, contrast(row.contrast), 'flow=' + flow, 'volume=' + volume]
+        : [sample + '.valve', contrast(row.contrast), flow, volume];
+      emit('contrast_change', [...args, ...(row.wait ? ['wait=True'] : [])]);
+      return row.wait ? volume / flow : 0;
+    }
+  },
+  Transmission: {
+    fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 20],
+      ['at_angle', 'At angle (°)', 0.7], ['osc_gap', 'Oscillation gap', '', 'number'], optionsField],
+    write(row, context) { return writeTransmission(row, context, 'transmission', ['at_angle', 'osc_gap']); }
+  },
+  Transmission_SM: {
+    fields: [sampleField, subtitle, ['charge', 'Charge (µAh)', 10],
+      ['at_angle', 'At angle (°)', 0.8], ['osc_gap', 'Oscillation gap', '', 'number'],
+      ['vgaps', 'Vertical gaps (Python dict)', ''], ['smangle', 'SM angle (°)', 0.75],
+      ['height_offset', 'Height offset', 90], optionsField],
+    write(row, context) {
+      return writeTransmission(row, context, 'transmission_SM', ['at_angle', 'osc_gap', 'smangle', 'height_offset', 'vgaps']);
+    }
+  },
+  GoToPressure: {
+    fields: [['pressure', 'Pressure', 20], ['speed', 'Speed (cm²/min)', 15], ['hold', 'Hold', true], ['wait', 'Wait', true]],
+    write(row, {emit, value, positive}) {
+      emit('go_to_pressure', [value('pressure'), positive('speed'), ...(row.hold ? [] : ['hold=False']),
+        ...(row.wait ? [] : ['wait=False'])]);
+      return 0;
+    }
+  },
+  GoToArea: {
+    fields: [['area', 'Area (cm²)', 600], ['speed', 'Speed (cm²/min)', 15], ['wait', 'Wait', true]],
+    write(row, {emit, positive}) {
+      emit('go_to_area', [positive('area'), positive('speed'), ...(row.wait ? [] : ['wait=False'])]);
+      return 0;
+    }
+  },
+  SetJulabo: {
+    fields: [['temperature', 'Temperature (°C)', 20], ['lowLimit', 'Low limit (°C)', '', 'number'],
+      ['highLimit', 'High limit (°C)', '', 'number']],
+    imports: ['from genie_python import genie as g'],
+    write(row, {emit, value, fail}) {
+      const temperature = value('temperature');
+      if (temperature <= 0 || temperature >= 90) fail('needs a temperature between 0 and 90 °C');
+      const limits = [];
+      if (row.lowLimit !== '' || row.highLimit !== '') {
+        const low = value('lowLimit'), high = value('highLimit');
+        if (!(low < temperature && temperature < high)) fail('needs limits that bracket the temperature');
+        limits.push('lowLimit=' + low, 'highLimit=' + high);
+      }
+      emit('g.cset', ['"Julabo01_T_SP"', temperature, ...limits]);
+      return 0;
+    }
+  }
 }));
 const actionType = row => row.type ?? 'RunAngles';
 const noLoopInjection = row => actionType(row) === 'SampleLoop' && row.solution === 'None';
@@ -948,8 +1025,11 @@ function updateSampleOptions(select, selected) {
   if (!select.multiple) select.value = selected[0] ?? '';
 }
 function actionSummary(row) {
-  const values = definitions.get(actionType(row)).fields.map(([key, label, fallback]) => {
-    if (noLoopInjection(row) && flow.some(([field]) => field === key)) return '';
+  const definition = definitions.get(actionType(row));
+  return definition.summary?.(row) ?? summarizeFields(row, definition.fields);
+}
+function summarizeFields(row, fields) {
+  const values = fields.map(([key, label, fallback]) => {
     const value = row[key] ?? fallback;
     if (key === 'samples') return value.join(', ') || 'Select samples';
     if (key === 'sample') return value || 'Select sample';
@@ -1717,93 +1797,58 @@ function writeAction(row, label, names, contrasts, rate, instrument, lines) {
   };
   const options = row.options?.trim().replace(/^,\s*/, '');
   const extra = options ? [options] : [];
-  const injection = (name, indent) => {
-    const flow = positive('flow'), volume = positive('volume');
-    emit('inject', [name, contrast(row.solution), 'flow=' + flow, 'volume=' + volume,
-      ...(row.wait ? ['wait=True'] : [])], indent);
-    return row.wait ? volume / flow : 0;
-  };
   lines.push('');
-  if (definitions.get(type).angle) {
-    if (!row.runs.length) fail('needs at least one angle and count');
-    if (/(?:^|,)\s*count_(?:uamps|seconds)\s*=/.test(options ?? '')) fail('sets a count in Options. Use the count fields instead.');
-    const loop = type === 'SampleLoop';
-    if (loop && /(?:^|,)\s*mode\s*=/.test(options ?? '')) fail('uses the fixed NR mode for a sample loop.');
-    if (loop && !row.samples.length) fail('needs at least one sample');
-    const name = loop ? 'sample' : sampleName(row.sample);
-    const indent = loop ? '        ' : '    ';
-    if (loop) lines.push('    for sample in [' + row.samples.map(sampleName).join(', ') + ']:');
-    lines.push(indent + name + '.subtitle = ' + pythonString(row.subtitle));
-    let minutes = 0;
-    for (const run of row.runs) {
-      const angle = number(run.angle, label + ' angle');
-      const mode = run.countMode ?? 'charge';
-      const timed = mode === 'seconds';
-      const count = number(run[mode], label + (timed ? ' seconds' : ' charge'));
-      if (angle <= 0 || angle > 5 || count <= 0) fail('needs angles above 0° and at most 5° and positive counts');
-      minutes += timed ? count / 60 : count / rate * 60;
-      const countKeyword = timed ? 'count_seconds=' : 'count_uamps=';
-      emit(type === 'RunAngles_SM' ? 'run_angle_SM' : 'run_angle', [name, angle, countKeyword + count,
-        ...(loop ? ["mode='NR'"] : []), ...extra], indent);
-    }
-    if (!loop) return minutes;
-    return (minutes + (noLoopInjection(row) ? 0 : injection(name, indent))) * row.samples.length;
-  }
+  return definitions.get(actionType(row)).write(row, {
+    label, rate, instrument, lines, fail, value, positive, sampleName, emit, contrast, options, extra
+  });
+}
 
-  switch (type) {
-    case 'Inject':
-      return injection(sampleName(row.sample));
-    case 'ContrastChange': {
-      const flow = positive('flow'), volume = positive('volume');
-      const sample = sampleName(row.sample);
-      const args = instrument === 'INTER' ? [sample, contrast(row.contrast), 'flow=' + flow, 'volume=' + volume]
-        : [sample + '.valve', contrast(row.contrast), flow, volume];
-      emit('contrast_change', [...args, ...(row.wait ? ['wait=True'] : [])]);
-      return row.wait ? volume / flow : 0;
-    }
-    case 'Transmission':
-    case 'Transmission_SM': {
-      const charge = positive('charge');
-      const sm = type === 'Transmission_SM';
-      const args = [sampleName(row.sample), pythonString(row.subtitle), 'count_uamps=' + charge];
-      const fields = sm ? ['at_angle', 'osc_gap', 'smangle', 'height_offset', 'vgaps'] : ['at_angle', 'osc_gap'];
-      for (const key of ['count_uamps', ...fields]) {
-        if (new RegExp('(?:^|,)\\s*' + key + '\\s*=').test(options ?? '')) {
-          fail('sets ' + key + ' in Options. Use its dedicated field instead.');
-        }
-      }
-      for (const key of fields) {
-        if (key === 'vgaps') {
-          if (row.vgaps.trim()) args.push('vgaps=' + row.vgaps.trim());
-        } else if (key !== 'osc_gap' || row.osc_gap !== '') {
-          args.push(key + '=' + (key === 'osc_gap' ? positive(key) : value(key)));
-        }
-      }
-      emit(sm ? 'transmission_SM' : 'transmission', [...args, ...extra]);
-      return charge / rate * 60;
-    }
-    case 'GoToPressure':
-      emit('go_to_pressure', [value('pressure'), positive('speed'), ...(row.hold ? [] : ['hold=False']),
-        ...(row.wait ? [] : ['wait=False'])]);
-      return 0;
-    case 'GoToArea':
-      emit('go_to_area', [positive('area'), positive('speed'), ...(row.wait ? [] : ['wait=False'])]);
-      return 0;
-    case 'SetJulabo': {
-      const temperature = value('temperature');
-      if (temperature <= 0 || temperature >= 90) fail('needs a temperature between 0 and 90 °C');
-      const limits = [];
-      if (row.lowLimit !== '' || row.highLimit !== '') {
-        const low = value('lowLimit'), high = value('highLimit');
-        if (!(low < temperature && temperature < high)) fail('needs limits that bracket the temperature');
-        limits.push('lowLimit=' + low, 'highLimit=' + high);
-      }
-      emit('g.cset', ['"Julabo01_T_SP"', temperature, ...limits]);
-      return 0;
-    }
-    default:
-      fail('has an unsupported action type');
+function validateAngleOptions({fail, options}) {
+  if (/(?:^|,)\s*count_(?:uamps|seconds)\s*=/.test(options ?? '')) fail('sets a count in Options. Use the count fields instead.');
+}
+function writeAngles(row, context, command) {
+  if (!row.runs.length) context.fail('needs at least one angle and count');
+  validateAngleOptions(context);
+  return writeAnglePairs(row, context, command, context.sampleName(row.sample));
+}
+function writeAnglePairs(row, {lines, emit, fail, label, rate, extra}, command, name, indent = '    ', kwargs = []) {
+  lines.push(indent + name + '.subtitle = ' + pythonString(row.subtitle));
+  let minutes = 0;
+  for (const run of row.runs) {
+    const angle = number(run.angle, label + ' angle');
+    const mode = run.countMode ?? 'charge';
+    const timed = mode === 'seconds';
+    const count = number(run[mode], label + (timed ? ' seconds' : ' charge'));
+    if (angle <= 0 || angle > 5 || count <= 0) fail('needs angles above 0° and at most 5° and positive counts');
+    minutes += timed ? count / 60 : count / rate * 60;
+    const countKeyword = timed ? 'count_seconds=' : 'count_uamps=';
+    emit(command, [name, angle, countKeyword + count, ...kwargs, ...extra], indent);
   }
+  return minutes;
+}
+function writeInjection(row, {positive, contrast, emit}, name, indent) {
+  const flow = positive('flow'), volume = positive('volume');
+  emit('inject', [name, contrast(row.solution), 'flow=' + flow, 'volume=' + volume,
+    ...(row.wait ? ['wait=True'] : [])], indent);
+  return row.wait ? volume / flow : 0;
+}
+function writeTransmission(row, {positive, value, sampleName, fail, emit, options, extra, rate}, command, fields) {
+  const charge = positive('charge');
+  const args = [sampleName(row.sample), pythonString(row.subtitle), 'count_uamps=' + charge];
+  for (const key of ['count_uamps', ...fields]) {
+    if (new RegExp('(?:^|,)\\s*' + key + '\\s*=').test(options ?? '')) {
+      fail('sets ' + key + ' in Options. Use its dedicated field instead.');
+    }
+  }
+  for (const key of fields) {
+    if (key === 'vgaps') {
+      if (row.vgaps.trim()) args.push('vgaps=' + row.vgaps.trim());
+    } else if (key !== 'osc_gap' || row.osc_gap !== '') {
+      args.push(key + '=' + (key === 'osc_gap' ? positive(key) : value(key)));
+    }
+  }
+  emit(command, [...args, ...extra]);
+  return charge / rate * 60;
 }
 const reservedContrastNames = new Set((
   'False None True and as assert async await break class continue def del elif else except finally for from ' +
@@ -1840,13 +1885,13 @@ function inspectPlan(candidate, forPlayback = false) {
     [key, number(candidate.generator?.[key] ?? fallback, 'Generator ' + label)]));
   const generatorArgs = [...geometry.map(([key]) => key), 'sample_length'].map(key => key + '=' + generator[key]);
   const gaps = ['S1HG', 'S2HG', 'S3HG'].map(key => pythonString(key) + ': ' + generator[key]);
-  const needsGenie = candidate.actions.some(row => actionType(row) === 'SetJulabo');
+  const actionImports = new Set(candidate.actions.flatMap(row => definitions.get(actionType(row)).imports ?? []));
   const lines = [
     'import sys',
     '',
     "sys.path.insert(0, r'C:\\Instrument\\scripts')",
     'from technique.reflectometry import *',
-    ...(needsGenie ? ['from genie_python import genie as g'] : []),
+    ...actionImports,
     '',
     '',
     'def runscript(dry_run=False):',
