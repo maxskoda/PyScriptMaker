@@ -20,6 +20,18 @@ section, details { background: white; border: 1px solid #bbcfc9; margin-top: 8px
 #current { width: 135px; }
 #estimate { margin-left: auto; font-weight: 700; }
 #estimate small { margin-left: 6px; font-weight: 400; }
+.editor-tabs { display: flex; gap: 4px; margin-top: 8px; border-bottom: 1px solid currentColor; }
+.editor-tabs button { border-radius: 6px 6px 0 0; }
+.editor-tabs [aria-selected="true"] { background: var(--lavender, #c4e4db); color: #182632; font-weight: 700; }
+#conditions-section > p, #conditions-section > details, #conditions-section > ol { margin: 6px 8px; }
+#conditions-table td { vertical-align: top; }
+#conditions-table input[type=number] { width: 76px; }
+.condition-setup { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 5px 8px; }
+.condition-setup label { display: flex; gap: 4px; align-items: center; }
+.condition-parameters { margin: 0; min-width: 140px; }
+.condition-parameters > summary { padding: 4px 6px; }
+.condition-parameters input[type=text] { width: min(240px, 100%); }
+#conditions-preview li { white-space: normal; overflow-wrap: anywhere; }
 #nicos-playback > p, #playback-rows { margin: 6px 8px; }
 #playback-rows { padding-inline-start: 26px; }
 #playback-rows .current { font-weight: 700; }
@@ -263,7 +275,11 @@ pre { background: #14141c; color: #e8dfef; }
     <p id="playback-progress"></p>
     <details id="playback-detail" hidden><summary>Run rows</summary><ol id="playback-rows"></ol></details>
   </section>
-  <section id="action-section" aria-labelledby="actions-heading">
+  <div class="editor-tabs" role="tablist" aria-label="Plan editor">
+    <button id="tab-actions" type="button" role="tab" aria-controls="action-section" aria-selected="true">NR Script</button>
+    <button id="tab-conditions" type="button" role="tab" aria-controls="conditions-section" aria-selected="false" tabindex="-1">Conditions</button>
+  </div>
+  <section id="action-section" role="tabpanel" aria-labelledby="tab-actions">
     <div class="toolbar">
       <h2 id="actions-heading">NR Script</h2>
       <span id="action-clipboard-status" role="status"></span>
@@ -283,6 +299,30 @@ pre { background: #14141c; color: #e8dfef; }
         </tr></thead>
       </table>
     </div>
+  </section>
+  <section id="conditions-section" role="tabpanel" aria-labelledby="tab-conditions" hidden>
+    <div class="toolbar">
+      <h2>Conditions in run order</h2>
+      <button id="add-condition" type="button">Add condition</button>
+      <button id="preview-conditions" type="button">Preview action sequence</button>
+      <button id="apply-conditions" class="primary" type="button" disabled>Replace action list</button>
+    </div>
+    <details><summary>Starting solvents</summary><div id="starting-solvents" class="condition-setup"></div></details>
+    <details><summary>Copy conditions to other samples</summary>
+      <div class="condition-setup">
+        <label>Copy from <select id="conditions-copy-from"></select></label>
+        <label>Copy to <select id="conditions-copy-to" multiple size="3"></select></label>
+        <button id="copy-conditions" type="button" disabled>Append copies</button>
+      </div>
+    </details>
+    <div class="viewport">
+      <table id="conditions-table" aria-label="Measurement conditions">
+        <thead><tr><th scope="col">#</th><th scope="col">Sample</th><th scope="col">Contrast</th><th scope="col">Bath (°C)</th><th scope="col">Angles and exchange</th><th scope="col">Subtitle</th><th scope="col">Edit</th></tr></thead>
+        <tbody id="condition-rows"></tbody>
+      </table>
+    </div>
+    <p id="conditions-status" role="status"></p>
+    <ol id="conditions-preview"></ol>
   </section>
   <details><summary>Sample generator defaults</summary><div id="generator-fields"></div></details>
   <div class="reference-tables">
@@ -484,6 +524,7 @@ function render() {
       renameSample(sample.title, value);
       sample.title = value;
       heading.replaceChildren(sampleMarkers([value]), String(index + 1));
+      renderConditions();
       plan.actions.forEach((action, index) => {
         const select = $('action-tree').tBodies[index].querySelector('.sample-select');
         if (select) updateSampleOptions(select, select.multiple ? action.samples : [action.sample]);
@@ -504,8 +545,260 @@ function render() {
   }));
   refreshGeneratorHints();
   renderContrasts();
+  renderConditions();
   renderActions();
 }
+function selectEditorTab(conditions) {
+  const tabs = [$('tab-actions'), $('tab-conditions')];
+  tabs.forEach((tab, index) => {
+    const active = Boolean(index) === conditions;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $(tab.getAttribute('aria-controls')).hidden = !active;
+  });
+}
+for (const [index, id] of ['tab-actions', 'tab-conditions'].entries()) {
+  $(id).onclick = () => selectEditorTab(Boolean(index));
+  $(id).onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const conditions = event.key === 'Home' ? false : event.key === 'End' ? true : index === 0;
+    selectEditorTab(conditions);
+    $(conditions ? 'tab-conditions' : 'tab-actions').focus();
+  };
+}
+
+let conditionPreview;
+const expandedConditions = new WeakSet();
+
+function conditionChoice(label, value, names, placeholder, change) {
+  const select = element('select');
+  select.setAttribute('aria-label', label);
+  select.append(new Option(placeholder, ''), ...names.map(name => new Option(name)));
+  if (value && !names.includes(value)) {
+    const missing = new Option('Missing: ' + value, value);
+    missing.disabled = true;
+    select.append(missing);
+  }
+  select.value = value;
+  select.onchange = () => { change(select.value); queueCheck(); };
+  return select;
+}
+function conditionInput(label, value, change, type = 'text') {
+  const wrapper = element('label', label);
+  wrapper.append(field(label, value, change, type));
+  return wrapper;
+}
+function renderConditions() {
+  const samples = plan.samples.filter(row => row.title.trim());
+  const titles = [...new Set(samples.map(row => row.title))];
+  const contrasts = [...new Set(plan.contrasts.map(row => row.name).filter(name => name.trim()))];
+  const conditions = plan.conditions ?? [];
+  $('starting-solvents').replaceChildren(...samples.map(sample => {
+    const label = sample.title + ' starting solvent';
+    const wrapper = element('label', label);
+    wrapper.append(conditionChoice(label, sample.initialContrast ?? '', contrasts, 'Unknown',
+      value => sample.initialContrast = value));
+    return wrapper;
+  }));
+  renderConditionCopy();
+  $('condition-rows').replaceChildren(...conditions.map((condition, index) => {
+    const row = element('tr');
+    const label = 'Condition ' + (index + 1);
+    cell(row, String(index + 1)).className = 'numeric';
+    cell(row, conditionChoice(label + ' sample', condition.sample, titles, 'Select sample',
+      value => {
+        condition.sample = value;
+        renderConditionCopy();
+      }));
+    cell(row, conditionChoice(label + ' contrast', condition.contrast, contrasts, 'Keep solvent',
+      value => condition.contrast = value));
+    const temperature = field(label + ' bath temperature', condition.temperature,
+      value => condition.temperature = value, 'number');
+    temperature.placeholder = 'Keep';
+    cell(row, temperature);
+    const details = element('details');
+    details.className = 'condition-parameters';
+    details.open = expandedConditions.has(condition);
+    details.ontoggle = () => {
+      if (details.open) expandedConditions.add(condition);
+      else expandedConditions.delete(condition);
+    };
+    details.append(element('summary', condition.runs.length + (condition.runs.length === 1 ? ' angle' : ' angles')));
+    const pairs = element('div');
+    pairs.className = 'condition-setup';
+    condition.runs.forEach((run, pairIndex) => {
+      const pairLabel = label + ' pair ' + (pairIndex + 1);
+      const pair = element('div');
+      pair.className = 'pair';
+      const mode = element('select');
+      mode.setAttribute('aria-label', pairLabel + ' unit');
+      mode.append(new Option('µAh', 'charge'), new Option('Seconds', 'seconds'));
+      mode.value = run.countMode ?? 'charge';
+      const count = field(pairLabel + ' count', run[mode.value] ?? '', value => run[mode.value] = value, 'number');
+      mode.onchange = () => {
+        run.countMode = mode.value;
+        count.value = run[mode.value] ?? '';
+        queueCheck();
+      };
+      pair.append(conditionInput(pairLabel + ' angle', run.angle, value => run.angle = value, 'number'),
+        mode, count, iconButton('×', 'Remove ' + pairLabel, () => condition.runs.splice(pairIndex, 1), condition.runs.length === 1));
+      pairs.append(pair);
+    });
+    details.append(pairs, button('Add angle', () => {
+      expandedConditions.add(condition);
+      condition.runs.push({angle: '', charge: ''});
+    }));
+    const exchange = element('div');
+    exchange.className = 'condition-setup';
+    const wait = element('input');
+    wait.type = 'checkbox';
+    wait.checked = condition.wait;
+    wait.onchange = () => { condition.wait = wait.checked; queueCheck(); };
+    const waitLabel = element('label', 'Wait for exchange');
+    waitLabel.prepend(wait);
+    exchange.append(
+      conditionInput(label + ' exchange flow', condition.flow, value => condition.flow = value, 'number'),
+      conditionInput(label + ' exchange volume', condition.volume, value => condition.volume = value, 'number'),
+      waitLabel, conditionInput(label + ' options', condition.options, value => condition.options = value)
+    );
+    details.append(exchange);
+    cell(row, details);
+    const subtitle = field(label + ' subtitle', condition.subtitle, value => condition.subtitle = value);
+    subtitle.placeholder = 'Use planned solvent';
+    cell(row, subtitle);
+    const tools = element('div');
+    tools.className = 'tools';
+    const move = offset => {
+      const target = index + offset;
+      [conditions[index], conditions[target]] = [conditions[target], conditions[index]];
+    };
+    tools.append(iconButton('↑', 'Move ' + label + ' up', () => move(-1), index === 0),
+      iconButton('↓', 'Move ' + label + ' down', () => move(1), index === conditions.length - 1),
+      iconButton('×', 'Remove ' + label, () => conditions.splice(index, 1)));
+    cell(row, tools);
+    return row;
+  }));
+}
+function renderConditionCopy() {
+  const from = $('conditions-copy-from'), to = $('conditions-copy-to');
+  const previousFrom = from.value;
+  const previousTargets = Array.from(to.selectedOptions, option => option.value);
+  const titles = [...new Set(plan.samples.map(sample => sample.title).filter(title => title.trim()))];
+  const sources = titles.filter(title => (plan.conditions ?? []).some(row => row.sample === title));
+  from.replaceChildren(new Option('Select sample', ''), ...sources.map(title => new Option(title)));
+  from.value = sources.includes(previousFrom) ? previousFrom : '';
+  to.replaceChildren(...titles.map(title => new Option(title, title, false, previousTargets.includes(title))));
+  updateConditionCopy();
+}
+function updateConditionCopy() {
+  const from = $('conditions-copy-from').value;
+  const targets = Array.from($('conditions-copy-to').selectedOptions, item => item.value);
+  $('copy-conditions').disabled = !from || !targets.some(title => title !== from);
+}
+$('conditions-copy-from').onchange = updateConditionCopy;
+$('conditions-copy-to').onchange = updateConditionCopy;
+$('copy-conditions').onclick = () => {
+  const from = $('conditions-copy-from').value;
+  const selected = Array.from($('conditions-copy-to').selectedOptions, option => option.value);
+  const template = (plan.conditions ?? []).filter(row => row.sample === from);
+  const copies = selected.filter(title => title !== from)
+    .flatMap(title => template.map(row => ({...structuredClone(row), sample: title})));
+  plan.conditions.push(...copies);
+  renderConditions();
+  queueCheck();
+};
+$('add-condition').onclick = () => {
+  const first = plan.samples.find(row => row.title.trim())?.title ?? '';
+  (plan.conditions ??= []).push({sample: first, contrast: '', temperature: '', subtitle: '', options: '',
+    flow: 1.5, volume: 15, wait: true, runs: action(first).runs});
+  renderConditions();
+  queueCheck();
+  $('condition-rows').lastElementChild.querySelector('select').focus();
+};
+
+function generateConditionActions(candidate) {
+  const conditions = candidate.conditions ?? [];
+  if (!conditions.length) throw new Error('Add at least one condition.');
+  const samples = new Map(candidate.samples.map(sample => [sample.title.trim(), sample]));
+  const contrasts = new Set(candidate.contrasts.map(contrast => contrast.name.trim()).filter(Boolean));
+  const solvents = new Map();
+  const generated = [];
+  let bathTemperature;
+  conditions.forEach((condition, index) => {
+    const label = 'Condition ' + (index + 1);
+    const title = condition.sample.trim(), requested = condition.contrast.trim();
+    const sample = samples.get(title);
+    if (!title || !sample) throw new Error(label + ' needs a sample from the Sample table.');
+    if (!solvents.has(title)) {
+      const initial = sample.initialContrast?.trim() ?? '';
+      if (initial && !contrasts.has(initial)) throw new Error(label + ' has a missing starting solvent.');
+      solvents.set(title, initial);
+    }
+    if (requested && !contrasts.has(requested)) throw new Error(label + ' needs a contrast from the Contrasts table.');
+    if (condition.temperature !== '') {
+      const temperature = number(condition.temperature, label + ' bath temperature');
+      if (temperature <= 0 || temperature >= 90) throw new Error(label + ' needs a bath temperature between 0 and 90 °C.');
+      if (temperature !== bathTemperature) {
+        generated.push({...action('', 'SetJulabo'), temperature});
+        bathTemperature = temperature;
+      }
+    }
+    if (requested && solvents.get(title) !== requested) {
+      generated.push({...action(title, 'ContrastChange'), contrast: requested,
+        flow: condition.flow, volume: condition.volume, wait: condition.wait});
+      solvents.set(title, requested);
+    }
+    generated.push({...action(title), subtitle: condition.subtitle.trim() || solvents.get(title),
+      options: condition.options, runs: structuredClone(condition.runs)});
+  });
+  return generated;
+}
+function invalidateConditionPreview() {
+  if (!conditionPreview || conditionPreview.draft === JSON.stringify(plan)) return;
+  conditionPreview = undefined;
+  $('conditions-preview').replaceChildren();
+  $('apply-conditions').disabled = true;
+  $('conditions-status').textContent = 'Plan changed. Preview the sequence again before replacing the action list.';
+}
+$('preview-conditions').onclick = () => {
+  const status = $('conditions-status');
+  const preview = $('conditions-preview');
+  preview.replaceChildren();
+  $('apply-conditions').disabled = true;
+  conditionPreview = undefined;
+  try {
+    const actions = generateConditionActions(plan);
+    const result = inspectPlan({...plan, actions});
+    const warnings = analyseWorkflow(actions);
+    preview.replaceChildren(...actions.map((row, index) => {
+      const review = warnings[index].warnings;
+      return element('li', actionType(row) + ' · ' + actionSummary(row) +
+        ' · ' + result.durations[index].toFixed(1) + ' min' + (review.length ? ' · Review: ' + review.join(' ') : ''));
+    }));
+    const changesBath = actions.some(row => actionType(row) === 'SetJulabo');
+    status.textContent = 'Preview: ' + actions.length + ' actions · Est. ' + playbackTime(result.minutes * 60) +
+      ' (hh:mm:ss). Applying replaces the current ' + plan.actions.length + ' actions.' +
+      (changesBath ? ' The estimate excludes bath stabilisation time.' : '');
+    conditionPreview = {actions, draft: JSON.stringify(plan)};
+    $('apply-conditions').disabled = false;
+  } catch (error) {
+    status.textContent = error.message;
+  }
+};
+$('apply-conditions').onclick = () => {
+  invalidateConditionPreview();
+  if (!conditionPreview) return;
+  plan.actions = conditionPreview.actions;
+  conditionPreview = undefined;
+  $('conditions-preview').replaceChildren();
+  $('apply-conditions').disabled = true;
+  $('conditions-status').textContent = 'Action list replaced. Preview again to regenerate.';
+  renderActions();
+  selectEditorTab(false);
+  $('tab-actions').focus();
+};
+
 function refreshGeneratorHints() {
   const defaults = new Map(generatorFields.map(([key, , fallback]) => [key, plan.generator?.[key] ?? fallback]));
   for (const input of $('samples').querySelectorAll('[data-generator-key]')) {
@@ -526,7 +819,10 @@ function renderContrasts() {
           if (key && action[key] === oldName) action[key] = value;
         }
       }
+      for (const sample of plan.samples) if (oldName && sample.initialContrast === oldName) sample.initialContrast = value;
+      for (const row of plan.conditions ?? []) if (oldName && row.contrast === oldName) row.contrast = value;
       refreshContrastOptions();
+      renderConditions();
     }));
     cell(row, field(`Contrast ${index + 1} composition`, contrast.composition,
       value => contrast.composition = value));
@@ -555,6 +851,7 @@ function refreshContrastOptions() {
   });
 }
 function renameSample(previous, next) {
+  for (const row of plan.conditions ?? []) if (row.sample === previous) row.sample = next;
   for (const row of plan.actions) {
     if (row.sample === previous) row.sample = next;
     if (actionType(row) === 'SampleLoop') row.samples = row.samples.map(title => title === previous ? next : title).filter(Boolean);
@@ -1274,6 +1571,16 @@ function checkShape(candidate) {
   }
   for (const sample of candidate.samples) {
     if (!isRecord(sample) || typeof sample.title !== 'string') throw new Error('Sample titles must be text');
+    if (Object.hasOwn(sample, 'initialContrast') && typeof sample.initialContrast !== 'string') {
+      throw new Error('Starting solvent names must be text.');
+    }
+  }
+  if (Object.hasOwn(candidate, 'conditions') && (!Array.isArray(candidate.conditions) ||
+      candidate.conditions.some(row => !isRecord(row) ||
+        ['sample', 'contrast', 'subtitle', 'options'].some(key => typeof row[key] !== 'string') ||
+        ['temperature', 'flow', 'volume'].some(key => !['string', 'number'].includes(typeof row[key])) ||
+        typeof row.wait !== 'boolean' || !validRunPairs(row.runs)))) {
+    throw new Error('The plan contains malformed measurement conditions.');
   }
   for (const row of candidate.actions) {
     const definition = isRecord(row) && definitions.get(actionType(row));
@@ -1285,12 +1592,14 @@ function checkShape(candidate) {
         : typeof value === 'string' || ((typeof fallback === 'number' || kind === 'number') && typeof value === 'number');
       if (!valid) throw new Error(actionType(row) + ' has an invalid ' + label + ' field');
     }
-    if (definition.angle && (!Array.isArray(row.runs) || row.runs.some(pair =>
-      !isRecord(pair) || !Object.hasOwn(pair, 'angle') ||
-      !['charge', 'seconds'].includes(pair.countMode ?? 'charge')))) {
+    if (definition.angle && !validRunPairs(row.runs)) {
       throw new Error('Each pair needs an angle and a supported count mode');
     }
   }
+}
+function validRunPairs(runs) {
+  return Array.isArray(runs) && runs.every(pair => isRecord(pair) && Object.hasOwn(pair, 'angle') &&
+    ['charge', 'seconds'].includes(pair.countMode ?? 'charge'));
 }
 function pythonString(value) {
   // Escape Unicode code points explicitly, including astral characters and surrogates.
@@ -1407,7 +1716,7 @@ function writeAction(row, label, names, contrasts, rate, instrument, lines) {
         if (!(low < temperature && temperature < high)) fail('needs limits that bracket the temperature');
         limits.push('lowLimit=' + low, 'highLimit=' + high);
       }
-      emit('g.cset', ['g.Julabo01_T_SP', temperature, ...limits]);
+      emit('g.cset', ['"Julabo01_T_SP"', temperature, ...limits]);
       return 0;
     }
     default:
@@ -1431,12 +1740,13 @@ function inspectPlan(candidate, forPlayback = false) {
     [key, number(candidate.generator?.[key] ?? fallback, 'Generator ' + label)]));
   const generatorArgs = [...geometry.map(([key]) => key), 'sample_length'].map(key => key + '=' + generator[key]);
   const gaps = ['S1HG', 'S2HG', 'S3HG'].map(key => pythonString(key) + ': ' + generator[key]);
+  const usesJulabo = candidate.actions.some(row => actionType(row) === 'SetJulabo');
   const lines = [
     'import sys',
     '',
     "sys.path.insert(0, r'C:\\Instrument\\scripts')",
     'from technique.reflectometry import *',
-    ...(candidate.actions.some(row => actionType(row) === 'SetJulabo') ? ['from genie_python import genie as g'] : []),
+    ...(usesJulabo ? ['from genie_python import genie as g'] : []),
     '',
     '',
     'def runscript(dry_run=False):',
@@ -1535,6 +1845,7 @@ function saveDraft() {
   }
 }
 function queueCheck() {
+  invalidateConditionPreview();
   saveDraft();
   clearTimeout(ibexTimer);
   clearTimeout(timer);
@@ -1647,6 +1958,7 @@ $('add-contrast').onclick = () => {
   plan.contrasts.push({name: 'Contrast_' + index, composition: '[100, 0, 0, 0]'});
   renderContrasts();
   refreshContrastOptions();
+  renderConditions();
   queueCheck();
   $('contrasts').lastElementChild.querySelector('input').focus();
 };

@@ -55,3 +55,12 @@ Use the hostname from the bridge certificate. Omit `--nicos-ca` if the certifica
 Open `http://127.0.0.1:8765` on NDLINTER1 and click **Test NICOS connection**. Compare the reported mode and pending count with the IBEX Script Server view on NDXINTER. An idle, empty queue should read **Idle · 0 pending**. The editor reports distinct errors for an untrusted certificate, a rejected bridge token, and an unresponsive or incompatible NICOS daemon.
 
 The bridge expects the protocol 23 JSON banner and the loopback login method observed in the INTER test. It returns status, version, mode, and pending count. A successful connection test verifies the queue connection. Instrument control is a separate test.
+
+## Build a plan from Conditions
+
+1. Open **Conditions** and set any known initial contrast in **Starting solvents**.
+2. Add measurement conditions in run order. A blank contrast keeps the last planned solvent. A blank bath field leaves the setpoint unchanged. For each angle, choose seconds or µAh; use the expandable fields for exchange flow, volume, wait, and options.
+3. Use **Copy conditions to other samples** to append the same group of conditions for selected samples.
+4. Click **Preview action sequence** to review the generated actions and timing. When you click **Replace action list**, it replaces the editable NR Script rows. Conditions stay in the plan and are saved in the draft and JSON.
+
+The generator adds an exchange when the requested contrast differs from the planned contrast, including when the starting solvent is unknown. It adds a Julabo setpoint action when the requested bath temperature changes. The time estimate excludes bath stabilisation.
