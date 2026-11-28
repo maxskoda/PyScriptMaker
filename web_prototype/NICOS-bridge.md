@@ -64,3 +64,5 @@ The bridge expects the protocol 23 JSON banner and the loopback login method obs
 4. Click **Preview action sequence** to review the generated actions and timing. When you click **Replace action list**, it replaces the editable NR Script rows. Conditions stay in the plan and are saved in the draft and JSON.
 
 The generator adds an exchange when the requested contrast differs from the planned contrast, including when the starting solvent is unknown. It adds a Julabo setpoint action when the requested bath temperature changes. The time estimate excludes bath stabilisation.
+
+On INTER, **Overlap exchanges with other samples** allows the preview to move a ready measurement immediately after a non-waiting exchange when it is estimated to last strictly longer than the pump time (volume ÷ flow). The optimiser preserves the order of measurements for each sample, requires independent valve numbers, and never crosses a bath setpoint change. Where a suitable measurement is unavailable, the exchange waits. The preview shows both estimates. Charge-based counts use the selected beam current, and the generated sequence relies on those estimates without checking pump readback.

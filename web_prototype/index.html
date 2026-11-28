@@ -308,6 +308,9 @@ pre { background: #14141c; color: #e8dfef; }
       <button id="apply-conditions" class="primary" type="button" disabled>Replace action list</button>
     </div>
     <details><summary>Starting solvents</summary><div id="starting-solvents" class="condition-setup"></div></details>
+    <div class="condition-setup">
+      <label><input id="overlap-exchanges" type="checkbox"> Overlap exchanges with other samples (INTER)</label>
+    </div>
     <details><summary>Copy conditions to other samples</summary>
       <div class="condition-setup">
         <label>Copy from <select id="conditions-copy-from"></select></label>
@@ -590,6 +593,8 @@ function conditionInput(label, value, change, type = 'text') {
   return wrapper;
 }
 function renderConditions() {
+  $('overlap-exchanges').checked = plan.overlapExchanges === true;
+  $('overlap-exchanges').disabled = plan.instrument !== 'INTER';
   const samples = plan.samples.filter(row => row.title.trim());
   const titles = [...new Set(samples.map(row => row.title))];
   const contrasts = [...new Set(plan.contrasts.map(row => row.name).filter(name => name.trim()))];
@@ -752,7 +757,53 @@ function generateConditionActions(candidate) {
     generated.push({...action(title), subtitle: condition.subtitle.trim() || solvents.get(title),
       options: condition.options, runs: structuredClone(condition.runs)});
   });
-  return generated;
+  return candidate.instrument === 'INTER' && candidate.overlapExchanges
+    ? scheduleOverlappedExchanges(candidate, generated) : generated;
+}
+$('overlap-exchanges').onchange = () => {
+  plan.overlapExchanges = $('overlap-exchanges').checked;
+  queueCheck();
+};
+
+function sampleValve(candidate, title) {
+  const sample = candidate.samples.find(item => item.title.trim() === title.trim());
+  const override = sample?.valve;
+  return Number(override === '' || override == null ? candidate.generator?.valve ?? 1 : override);
+}
+function differentValve(candidate, first, second) {
+  const a = sampleValve(candidate, first), b = sampleValve(candidate, second);
+  return Number.isInteger(a) && a > 0 && Number.isInteger(b) && b > 0 && a !== b;
+}
+function scheduleOverlappedExchanges(candidate, actions) {
+  const estimate = inspectPlan({...candidate, actions});
+  const remaining = actions.map((row, index) => ({row, minutes: estimate.durations[index]}));
+  const scheduled = [];
+  while (remaining.length) {
+    const {row} = remaining.shift();
+    if (row.type !== 'ContrastChange') {
+      scheduled.push(row);
+      continue;
+    }
+    const exchangeMinutes = number(row.volume, 'Exchange volume') / number(row.flow, 'Exchange flow');
+    const blocked = [row.sample];
+    let filler;
+    for (let index = 0; index < remaining.length; index++) {
+      const item = remaining[index], next = item.row;
+      if (next.type === 'SetJulabo') break;
+      if (next.type === 'RunAngles' && item.minutes > exchangeMinutes &&
+          blocked.every(title => differentValve(candidate, title, next.sample))) {
+        filler = remaining.splice(index, 1)[0].row;
+        break;
+      }
+      blocked.push(next.sample);
+    }
+    if (filler) {
+      scheduled.push({...row, wait: false, overlap: true}, filler);
+    } else {
+      scheduled.push({...row, wait: true});
+    }
+  }
+  return scheduled;
 }
 function invalidateConditionPreview() {
   if (!conditionPreview || conditionPreview.draft === JSON.stringify(plan)) return;
@@ -773,12 +824,20 @@ $('preview-conditions').onclick = () => {
     const warnings = analyseWorkflow(actions);
     preview.replaceChildren(...actions.map((row, index) => {
       const review = warnings[index].warnings;
+      const coverage = row.overlap ? ' · Pump ' + (Number(row.volume) / Number(row.flow)).toFixed(1) +
+        ' min during the next measurement (' + result.durations[index + 1].toFixed(1) + ' min)' : '';
       return element('li', actionType(row) + ' · ' + actionSummary(row) +
-        ' · ' + result.durations[index].toFixed(1) + ' min' + (review.length ? ' · Review: ' + review.join(' ') : ''));
+        ' · ' + result.durations[index].toFixed(1) + ' min' + coverage +
+        (review.length ? ' · Review: ' + review.join(' ') : ''));
     }));
     const changesBath = actions.some(row => actionType(row) === 'SetJulabo');
+    const overlaps = actions.filter(row => row.overlap).length;
     status.textContent = 'Preview: ' + actions.length + ' actions · Est. ' + playbackTime(result.minutes * 60) +
       ' (hh:mm:ss). Applying replaces the current ' + plan.actions.length + ' actions.' +
+      (plan.instrument === 'INTER' && plan.overlapExchanges
+        ? (overlaps ? ' Overlaps ' + overlaps + ' solvent exchange(s) with other measurements.' :
+          ' No independent measurement is estimated to outlast an exchange.')
+        : '') +
       (changesBath ? ' The estimate excludes bath stabilisation time.' : '');
     conditionPreview = {actions, draft: JSON.stringify(plan)};
     $('apply-conditions').disabled = false;
@@ -1730,6 +1789,24 @@ const reservedContrastNames = new Set((
   'contrast_change transmission transmission_SM go_to_pressure go_to_area hasattr print divmod int hours minutes'
 ).split(' '));
 
+function validateExchangeOrder(candidate, durations) {
+  candidate.actions.forEach((row, index) => {
+    if (!row.overlap) return;
+    const label = 'Action ' + (index + 1);
+    if (candidate.instrument !== 'INTER' || actionType(row) !== 'ContrastChange') {
+      throw new Error(label + ' needs an INTER contrast change for overlap.');
+    }
+    if (row.wait) return;
+    const next = candidate.actions[index + 1];
+    const pumpMinutes = number(row.volume, label + ' volume') / number(row.flow, label + ' flow');
+    if (!next || actionType(next) !== 'RunAngles' || !differentValve(candidate, row.sample, next.sample) ||
+        durations[index + 1] <= pumpMinutes) {
+      throw new Error(label + ' pumps for ' + pumpMinutes.toFixed(1) +
+        ' min. Put a longer measurement on a different valve immediately after it, or enable Wait.');
+    }
+  });
+}
+
 function inspectPlan(candidate, forPlayback = false) {
   checkShape(candidate);
   const rate = !Object.hasOwn(candidate, 'current') || candidate.current === ''
@@ -1740,13 +1817,13 @@ function inspectPlan(candidate, forPlayback = false) {
     [key, number(candidate.generator?.[key] ?? fallback, 'Generator ' + label)]));
   const generatorArgs = [...geometry.map(([key]) => key), 'sample_length'].map(key => key + '=' + generator[key]);
   const gaps = ['S1HG', 'S2HG', 'S3HG'].map(key => pythonString(key) + ': ' + generator[key]);
-  const usesJulabo = candidate.actions.some(row => actionType(row) === 'SetJulabo');
+  const needsGenie = candidate.actions.some(row => actionType(row) === 'SetJulabo');
   const lines = [
     'import sys',
     '',
     "sys.path.insert(0, r'C:\\Instrument\\scripts')",
     'from technique.reflectometry import *',
-    ...(usesJulabo ? ['from genie_python import genie as g'] : []),
+    ...(needsGenie ? ['from genie_python import genie as g'] : []),
     '',
     '',
     'def runscript(dry_run=False):',
@@ -1813,6 +1890,7 @@ function inspectPlan(candidate, forPlayback = false) {
     }
     return minutes;
   });
+  validateExchangeOrder(candidate, durations);
   const minutes = durations.reduce((total, value) => total + value, 0);
   if (!Number.isFinite(minutes)) throw new Error('Beam current and charges produce an estimate outside the supported range');
   lines.push('', '    if dry_run:',
@@ -1916,7 +1994,11 @@ function download(name, content, type) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
-$('instrument').onchange = event => { plan.instrument = event.target.value; queueCheck(); };
+$('instrument').onchange = event => {
+  plan.instrument = event.target.value;
+  $('overlap-exchanges').disabled = plan.instrument !== 'INTER';
+  queueCheck();
+};
 $('current').oninput = event => { plan.current = event.target.value; queueCheck(); };
 function setReferencePanel(panel, open) {
   const label = panel === 'samples' ? 'sample table' : 'contrasts';
