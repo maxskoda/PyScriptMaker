@@ -104,7 +104,9 @@ tbody:nth-of-type(even) .parent-row, #samples tr:nth-child(even) { background: #
 .drop-before > tr:first-child > * { box-shadow: inset 0 2px #087768; }
 .drop-after > tr.drop-end > * { box-shadow: inset 0 -2px #087768; }
 .sample-markers { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
-.sample-marker { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--sample-colour); }
+.sample-marker, .sample-name { color: color-mix(in srgb, var(--sample-colour) 68%, black); }
+.sample-marker { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.sample-name { font-weight: 600; }
 #row-menu { position: fixed; z-index: 3; padding: 5px; min-width: 170px; max-height: calc(100vh - 8px); overflow: auto; background: white; border: 1px solid #aac2bd; border-radius: 4px; box-shadow: 0 4px 18px #172f3533; }
 #row-menu strong { display: block; padding: 4px 7px; }
 #row-menu button { display: block; width: 100%; text-align: left; border-color: transparent; }
@@ -230,6 +232,7 @@ tbody:nth-of-type(even) .parent-row, #samples tr:nth-child(even) { background: #
 .drop-after > tr.drop-end > * { box-shadow: inset 0 -2px var(--amber); }
 .status { color: #a7d9bd; }
 .status.invalid, #message, #draft-status { color: #ffad9d; }
+.sample-marker, .sample-name { color: color-mix(in srgb, var(--sample-colour) 32%, white); }
 .sample-marker { border: 1px solid #ffffff55; }
 #samples input:focus { background: #292736; }
 input::placeholder { color: #a49aad; }
@@ -433,9 +436,9 @@ const definitions = new Map(Object.entries({
   SampleLoop: {
     fields: [['samples', 'Samples', [], 'samples'], subtitle, ['solution', 'Inject', 'H2O', 'contrast'], ...flow, optionsField],
     angle: 0.7,
-    summary(row) {
+    summary(row, rich) {
       const fields = row.solution === 'None' ? this.fields.filter(field => !flow.includes(field)) : this.fields;
-      return summarizeFields(row, fields);
+      return summarizeFields(row, fields, rich);
     },
     write(row, context) {
       const {fail, options, sampleName, lines} = context;
@@ -550,22 +553,42 @@ function iconButton(symbol, label, handler, disabled = false) {
 const expanded = new WeakSet();
 const sampleColours = ['#1768a6', '#a34614', '#157a61', '#8544a3', '#aa3158', '#5265af', '#63791d', '#8d5930'];
 
+function sampleColour(title) {
+  if (!title?.trim()) return '';
+  const index = plan.samples.findIndex(sample => sample.title.trim() === title.trim());
+  if (index < 0) return '';
+  return sampleColours[index] ?? 'hsl(' + Math.round(index * 137.508 % 360) + ' 65% 34%)';
+}
 function sampleMarkers(titles) {
   const markers = element('span');
   markers.className = 'sample-markers';
   for (const title of new Set(titles)) {
-    if (!title?.trim()) continue;
-    const index = plan.samples.findIndex(sample => sample.title.trim() === title.trim());
-    if (index === -1) continue;
+    const colour = sampleColour(title);
+    if (!colour) continue;
     const marker = element('span');
     marker.className = 'sample-marker';
     marker.title = title;
     marker.setAttribute('aria-hidden', 'true');
-    const colour = sampleColours[index] ?? 'hsl(' + Math.round(index * 137.508 % 360) + ' 65% 34%)';
     marker.style.setProperty('--sample-colour', colour);
     markers.append(marker);
   }
   return markers.childElementCount ? markers : '';
+}
+function colouredSampleNames(titles) {
+  const names = document.createDocumentFragment();
+  titles.forEach((title, index) => {
+    if (index) names.append(', ');
+    const colour = sampleColour(title);
+    if (!colour) {
+      names.append(title);
+      return;
+    }
+    const name = element('span', title);
+    name.className = 'sample-name';
+    name.style.setProperty('--sample-colour', colour);
+    names.append(name);
+  });
+  return names;
 }
 
 function field(label, value, change, type = 'text') {
@@ -1024,15 +1047,18 @@ function updateSampleOptions(select, selected) {
   }
   if (!select.multiple) select.value = selected[0] ?? '';
 }
-function actionSummary(row) {
+function actionSummary(row, rich = false) {
   const definition = definitions.get(actionType(row));
-  return definition.summary?.(row) ?? summarizeFields(row, definition.fields);
+  return definition.summary?.(row, rich) ?? summarizeFields(row, definition.fields, rich);
 }
-function summarizeFields(row, fields) {
+function summarizeFields(row, fields, rich) {
   const values = fields.map(([key, label, fallback]) => {
     const value = row[key] ?? fallback;
-    if (key === 'samples') return value.join(', ') || 'Select samples';
-    if (key === 'sample') return value || 'Select sample';
+    if (key === 'samples') {
+      const names = value.join(', ');
+      return rich && names ? colouredSampleNames(value) : names || 'Select samples';
+    }
+    if (key === 'sample') return rich && value ? colouredSampleNames([value]) : value || 'Select sample';
     if (key === 'subtitle' || value === '') return value;
     return label + ': ' + value;
   });
@@ -1040,7 +1066,14 @@ function summarizeFields(row, fields) {
     const timed = run.countMode === 'seconds';
     return (run.angle || '—') + '° / ' + ((timed ? run.seconds : run.charge) || '—') + (timed ? ' s' : ' µAh');
   });
-  return [...values, ...pairs].filter(Boolean).join(' · ');
+  const parts = [...values, ...pairs].filter(Boolean);
+  if (!rich) return parts.join(' · ');
+  const summary = document.createDocumentFragment();
+  parts.forEach((part, index) => {
+    if (index) summary.append(' · ');
+    summary.append(part);
+  });
+  return summary;
 }
 function labelWords(text) {
   return ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim() + ' ';
@@ -2015,8 +2048,8 @@ function queueCheck() {
       warning.className = 'workflow-warning';
       warning.title = analysis.warnings.join('\n');
     }
-    summary.replaceChildren(sampleMarkers(action.samples ?? [action.sample]), warning,
-      [description, analysis.note].filter(Boolean).join(' · '));
+    summary.replaceChildren(sampleMarkers(action.samples ?? [action.sample]), warning, actionSummary(action, true));
+    if (analysis.note) summary.append((description ? ' · ' : '') + analysis.note);
     showWorkflow(group, action, analysis);
     $(`duration-${index}`).textContent = '—';
     const status = $(`status-${index}`);
