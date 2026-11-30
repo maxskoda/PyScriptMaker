@@ -925,6 +925,9 @@ function differentValve(candidate, first, second) {
   const a = sampleValve(candidate, first), b = sampleValve(candidate, second);
   return Number.isInteger(a) && a > 0 && Number.isInteger(b) && b > 0 && a !== b;
 }
+function isContrastPump(type) {
+  return type === 'ContrastChange' || type === 'Inject';
+}
 function measurementOutlastsPump(measurement, pump) {
   // Treat round-off from the charge and flow conversions as equal durations.
   return measurement - pump > Number.EPSILON * Math.max(measurement, pump) * 4;
@@ -1052,7 +1055,7 @@ function renderWorkflow() {
         parameters.className = 'workflow-parameters';
         for (const field of definitions.get(type).fields) {
           const [key, name, , kind] = field;
-          if (kind === 'sample' || (key === 'wait' && ['Inject', 'ContrastChange'].includes(type))) continue;
+          if (kind === 'sample' || (key === 'wait' && isContrastPump(type))) continue;
           const label = element('label', name);
           label.append(parameterControl(row, index, field));
           parameters.append(label);
@@ -1075,7 +1078,7 @@ function renderWorkflow() {
       }
       const add = button('Add action', () => {
         const row = action(title ?? '', palette.value);
-        if (['Inject', 'ContrastChange'].includes(actionType(row))) row.wait = true;
+        if (isContrastPump(actionType(row))) row.wait = true;
         const key = contrastKey(row);
         if (key && !plan.contrasts.some(contrast => contrast.name === row[key])) row[key] = plan.contrasts[0]?.name ?? '';
         openWorkflowCards.add(row);
@@ -1130,7 +1133,7 @@ function generateLaneSchedule(candidate) {
     if (hasWorkflowSample(type) && (!row.sample.trim() || !sampleNames.has(row.sample.trim()))) {
       throw new Error(type + ' needs a sample from the Sample table.');
     }
-    if (['ContrastChange', 'Inject'].includes(type)) {
+    if (isContrastPump(type)) {
       row.wait = true;
       delete row.overlap;
     }
@@ -1144,7 +1147,7 @@ function generateLaneSchedule(candidate) {
   const add = row => {
     const type = actionType(row);
     const title = row.sample?.trim();
-    if (type === 'ContrastChange' || type === 'Inject') solvent.set(title, row.contrast ?? row.solution);
+    if (isContrastPump(type)) solvent.set(title, row.contrast ?? row.solution);
     if (type === 'InjectProtein') solvent.delete(title);
     if (typeof row.subtitle === 'string' && !row.subtitle.trim()) row.subtitle = solvent.get(title) ?? '';
     scheduled.push(row);
@@ -1164,7 +1167,7 @@ function generateLaneSchedule(candidate) {
     while (lanes.size) {
       const heads = [...lanes.values()].map(lane => lane[0]).sort((a,b) => a.position - b.position);
       const first = heads[0];
-      const pumpAndRun = (pump, run) => actionType(pump.row) === 'ContrastChange' &&
+      const pumpAndRun = (pump, run) => isContrastPump(actionType(pump.row)) &&
         actionType(run.row) === 'RunAngles' && differentValve(candidate, pump.row.sample, run.row.sample) &&
         measurementOutlastsPump(run.minutes, pump.minutes);
       const partner = overlap && heads.slice(1).find(other => pumpAndRun(first, other) || pumpAndRun(other, first));
@@ -1174,7 +1177,7 @@ function generateLaneSchedule(candidate) {
         if (!lane.length) lanes.delete(step.valve);
       };
       if (partner) {
-        const [pump, run] = actionType(first.row) === 'ContrastChange' ? [first, partner] : [partner, first];
+        const [pump, run] = isContrastPump(actionType(first.row)) ? [first, partner] : [partner, first];
         pumps.push({index: scheduled.length, minutes: pump.minutes});
         add({...pump.row, wait: false, overlap: true});
         add(run.row);
@@ -2234,8 +2237,8 @@ function validateExchangeOrder(candidate, durations) {
   candidate.actions.forEach((row, index) => {
     if (!row.overlap) return;
     const label = 'Action ' + (index + 1);
-    if (candidate.instrument !== 'INTER' || actionType(row) !== 'ContrastChange') {
-      throw new Error(label + ' needs an INTER contrast change for overlap.');
+    if (candidate.instrument !== 'INTER' || !isContrastPump(actionType(row))) {
+      throw new Error(label + ' needs an INTER contrast change or contrast injection for overlap.');
     }
     if (row.wait) return;
     const next = candidate.actions[index + 1];
