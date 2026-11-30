@@ -20,6 +20,21 @@ section, details { background: white; border: 1px solid #bbcfc9; margin-top: 8px
 #current { width: 135px; }
 #estimate { margin-left: auto; font-weight: 700; }
 #estimate small { margin-left: 6px; font-weight: 400; }
+.workflow-lane { display: grid; grid-template-columns: minmax(96px, 12%) minmax(0, 1fr); align-items: start; gap: 8px; padding: 8px; border-top: 1px solid currentColor; }
+.workflow-cards { display: flex; align-items: flex-start; gap: 20px; overflow-x: auto; padding-bottom: 3px; }
+.workflow-card { flex: 0 0 155px; min-width: 0; position: relative; margin: 0; }
+.workflow-card + .workflow-card::before { content: '→'; position: absolute; inset: 8px auto auto -17px; }
+.workflow-card[open] { flex-basis: 285px; }
+.workflow-card summary { overflow-wrap: anywhere; }
+.workflow-card .tools, .workflow-parameters { padding: 5px 8px; }
+.workflow-parameters { display: grid; gap: 5px; }
+.workflow-parameters label { display: grid; gap: 2px; }
+.workflow-parameters input, .workflow-parameters select { min-width: 0; }
+.workflow-card-description { display: block; font-weight: 400; font-size: 12px; }
+#workflow-status, #workflow-preview { margin: 8px; }
+.workflow-timeline { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 8px; }
+.workflow-track { position: relative; height: 20px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.workflow-track span { position: absolute; inset-block: 0; overflow: hidden; text-align: center; color: white; background: oklch(42% 0.2 var(--sample-hue, 255)); }
 .editor-tabs { display: flex; gap: 4px; margin-top: 8px; border-bottom: 1px solid currentColor; }
 .editor-tabs button { border-radius: 6px 6px 0 0; }
 .editor-tabs [aria-selected="true"] { background: var(--lavender, #c4e4db); color: #182632; font-weight: 700; }
@@ -280,7 +295,7 @@ pre { background: #14141c; color: #e8dfef; }
   </section>
   <div class="editor-tabs" role="tablist" aria-label="Plan editor">
     <button id="tab-actions" type="button" role="tab" aria-controls="action-section" aria-selected="true">NR Script</button>
-    <button id="tab-conditions" type="button" role="tab" aria-controls="conditions-section" aria-selected="false" tabindex="-1">Conditions</button>
+    <button id="tab-conditions" type="button" role="tab" aria-controls="conditions-section" aria-selected="false" tabindex="-1">Workflow</button>
   </div>
   <section id="action-section" role="tabpanel" aria-labelledby="tab-actions">
     <div class="toolbar">
@@ -305,14 +320,26 @@ pre { background: #14141c; color: #e8dfef; }
   </section>
   <section id="conditions-section" role="tabpanel" aria-labelledby="tab-conditions" hidden>
     <div class="toolbar">
+      <h2>Sample workflow</h2>
+      <button id="import-conditions" type="button">Import saved conditions</button>
+      <button id="add-workflow-phase" type="button">Add phase</button>
+      <button id="preview-workflow" type="button">Preview schedule</button>
+      <button id="apply-workflow" class="primary" type="button" disabled>Replace action list</button>
+    </div>
+    <div class="condition-setup">
+      <label><input id="overlap-exchanges" type="checkbox"> Overlap exchanges with other samples (INTER)</label>
+    </div>
+    <details><summary>Starting solvents</summary><div id="starting-solvents" class="condition-setup"></div></details>
+    <p class="condition-setup">Shared setup runs before the sample lanes in each phase. Incubation waits for the full duration.</p>
+    <div id="workflow-phases"></div>
+    <p id="workflow-status" role="status"></p>
+    <div id="workflow-preview"></div>
+    <details><summary>Legacy conditions</summary>
+    <div class="toolbar">
       <h2>Conditions in run order</h2>
       <button id="add-condition" type="button">Add condition</button>
       <button id="preview-conditions" type="button">Preview action sequence</button>
       <button id="apply-conditions" class="primary" type="button" disabled>Replace action list</button>
-    </div>
-    <details><summary>Starting solvents</summary><div id="starting-solvents" class="condition-setup"></div></details>
-    <div class="condition-setup">
-      <label><input id="overlap-exchanges" type="checkbox"> Overlap exchanges with other samples (INTER)</label>
     </div>
     <details><summary>Copy conditions to other samples</summary>
       <div class="condition-setup">
@@ -329,6 +356,7 @@ pre { background: #14141c; color: #e8dfef; }
     </div>
     <p id="conditions-status" role="status"></p>
     <ol id="conditions-preview"></ol>
+    </details>
   </section>
   <details><summary>Sample generator defaults</summary><div id="generator-fields"></div></details>
   <div class="reference-tables">
@@ -456,6 +484,28 @@ const definitions = new Map(Object.entries({
   Inject: {
     fields: [sampleField, ['solution', 'Solution', 'D2O', 'contrast'], ...flow],
     write(row, context) { return writeInjection(row, context, context.sampleName(row.sample)); }
+  },
+  InjectProtein: {
+    fields: [sampleField, ['protein', 'Protein / solution label', ''],
+      ['syringe', 'Syringe', 'SYRINGE_1', 'syringe'], ['flow', 'Flow (mL/min)', 1.5], ['volume', 'Volume (mL)', 15]],
+    write(row, {positive, sampleName, emit, fail}) {
+      if (!['SYRINGE_1', 'SYRINGE_2'].includes(row.syringe)) fail('needs Syringe 1 or Syringe 2');
+      const flow = positive('flow'), volume = positive('volume');
+      emit('inject', [sampleName(row.sample), pythonString(row.syringe), 'flow=' + flow, 'volume=' + volume, 'wait=True']);
+      return volume / flow + 2 / 60;
+    }
+  },
+  Incubate: {
+    fields: [sampleField, ['minutes', 'Incubation (min)', 10]],
+    imports: ['from genie_python import genie as g'],
+    write(row, {positive, sampleName, fail, lines}) {
+      sampleName(row.sample);
+      const minutes = positive('minutes'), seconds = minutes * 60;
+      if (!Number.isFinite(seconds)) fail('has an incubation time outside the supported range');
+      lines.push('    if dry_run:', '        DryRun.run_time += ' + minutes,
+        '    else:', '        g.waitfor_time(' + seconds + ')');
+      return minutes;
+    }
   },
   ContrastChange: {
     fields: [sampleField, ['contrast', 'Contrast', 'D2O', 'contrast'], ...flow],
@@ -706,6 +756,7 @@ function renderConditions() {
       value => sample.initialContrast = value));
     return wrapper;
   }));
+  renderWorkflow();
   renderConditionCopy();
   $('condition-rows').replaceChildren(...conditions.map((condition, index) => {
     const row = element('tr');
@@ -928,6 +979,283 @@ function scheduleOverlappedExchanges(candidate, actions) {
   schedulePhase();
   return scheduled;
 }
+let lanePreview;
+let draggedStep;
+const openWorkflowCards = new WeakSet();
+const workflowCardRows = new WeakMap();
+const hasWorkflowSample = type => definitions.get(type).fields.some(([, , , kind]) => kind === 'sample');
+const workflowTypes = [...definitions.keys()].filter(type => type !== 'SampleLoop');
+
+function renderWorkflow() {
+  const phases = plan.workflow ?? [[]];
+  const sampleTitles = plan.samples.map(sample => sample.title).filter(title => title.trim());
+  $('import-conditions').disabled = !plan.conditions?.length || Boolean(plan.workflow?.some(phase => phase.length));
+  $('workflow-phases').replaceChildren(...phases.map((phase, phaseIndex) => {
+    const group = element('section');
+    const heading = element('div');
+    heading.className = 'toolbar';
+    heading.append(element('h2', 'Phase ' + (phaseIndex + 1)),
+      button('Remove empty phase', () => plan.workflow.splice(phaseIndex, 1), phases.length === 1 || phase.length > 0));
+    group.append(heading);
+    const titles = [...new Set([...sampleTitles, ...phase.filter(row => hasWorkflowSample(actionType(row))).map(row => row.sample)])];
+    for (const title of [null, ...titles]) {
+      const lane = element('div');
+      lane.className = 'workflow-lane';
+      const label = element('strong');
+      label.append(sampleMarkers([title]), title === null ? 'Shared setup' : title || 'Missing sample');
+      const rows = phase.filter(row => (hasWorkflowSample(actionType(row)) ? row.sample : null) === title);
+      const cards = element('div');
+      cards.className = 'workflow-cards';
+      const move = (row, target) => {
+        const from = phase.indexOf(row), to = phase.indexOf(target);
+        phase.splice(from, 1);
+        phase.splice(to, 0, row);
+      };
+      for (const [index, row] of rows.entries()) {
+        const type = actionType(row);
+        const card = element('details');
+        card.className = 'workflow-card';
+        card.open = openWorkflowCards.has(row);
+        card.ontoggle = () => {
+          if (card.open) openWorkflowCards.add(row);
+          else openWorkflowCards.delete(row);
+        };
+        const summary = element('summary', type);
+        const handle = element('span', '⠿ ');
+        handle.className = 'drag-handle';
+        handle.draggable = true;
+        handle.title = 'Drag to reorder within this lane';
+        handle.ondragstart = event => {
+          draggedStep = row;
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', type);
+        };
+        handle.ondragend = () => { draggedStep = undefined; };
+        const caption = element('span');
+        caption.className = 'workflow-card-description';
+        workflowCardRows.set(caption, row);
+        summary.prepend(handle);
+        summary.append(caption);
+        card.append(summary);
+        card.ondragover = event => {
+          if (draggedStep !== row && rows.includes(draggedStep)) event.preventDefault();
+        };
+        card.ondrop = event => {
+          if (draggedStep === row || !rows.includes(draggedStep)) return;
+          event.preventDefault();
+          move(draggedStep, row);
+          draggedStep = undefined;
+          renderWorkflow();
+          queueCheck();
+        };
+        const parameters = element('div');
+        parameters.className = 'workflow-parameters';
+        for (const field of definitions.get(type).fields) {
+          const [key, name, , kind] = field;
+          if (kind === 'sample' || (key === 'wait' && ['Inject', 'ContrastChange'].includes(type))) continue;
+          const label = element('label', name);
+          label.append(parameterControl(row, index, field));
+          parameters.append(label);
+        }
+        row.runs?.forEach((run, index) => parameters.append(runPairEditor(row, run, index)));
+        if (row.runs) parameters.append(button('Add pair', () => row.runs.push({angle: '', charge: ''})));
+        card.append(parameters);
+        const tools = element('div');
+        tools.className = 'tools';
+        tools.append(iconButton('←', 'Move ' + type + ' earlier', () => move(row, rows[index - 1]), index === 0),
+          iconButton('→', 'Move ' + type + ' later', () => move(row, rows[index + 1]), index === rows.length - 1),
+          iconButton('×', 'Remove ' + type, () => phase.splice(phase.indexOf(row), 1)));
+        card.append(tools);
+        cards.append(card);
+      }
+      const palette = element('select');
+      palette.setAttribute('aria-label', 'Action for ' + (title ?? 'shared setup') + ' in phase ' + (phaseIndex + 1));
+      for (const type of workflowTypes.filter(type => hasWorkflowSample(type) === (title !== null))) {
+        palette.append(new Option(type, type));
+      }
+      const add = button('Add action', () => {
+        const row = action(title ?? '', palette.value);
+        if (['Inject', 'ContrastChange'].includes(actionType(row))) row.wait = true;
+        const key = contrastKey(row);
+        if (key && !plan.contrasts.some(contrast => contrast.name === row[key])) row[key] = plan.contrasts[0]?.name ?? '';
+        openWorkflowCards.add(row);
+        if (!plan.workflow) plan.workflow = phases;
+        phase.push(row);
+      });
+      const picker = element('div');
+      picker.className = 'tools';
+      picker.append(palette, add);
+      cards.append(picker);
+      lane.append(label, cards);
+      group.append(lane);
+    }
+    return group;
+  }));
+}
+
+function refreshWorkflowCards() {
+  for (const caption of $('workflow-phases').querySelectorAll('.workflow-card-description')) {
+    caption.textContent = actionSummary(workflowCardRows.get(caption));
+  }
+}
+
+$('add-workflow-phase').onclick = () => {
+  (plan.workflow ??= [[]]).push([]);
+  renderWorkflow();
+  queueCheck();
+};
+$('import-conditions').onclick = () => {
+  try {
+    const actions = generateConditionActions({...plan, overlapExchanges: false});
+    const phases = [[]];
+    for (const row of actions) {
+      if (actionType(row) === 'SetJulabo' && phases.at(-1).length) phases.push([]);
+      if (actionType(row) === 'ContrastChange') row.wait = true;
+      phases.at(-1).push(row);
+    }
+    plan.workflow = phases;
+    renderWorkflow();
+    queueCheck();
+    $('workflow-status').textContent = 'Conditions copied into workflow lanes.';
+  } catch (error) {
+    $('workflow-status').textContent = error.message;
+  }
+};
+
+function generateLaneSchedule(candidate) {
+  const overlap = candidate.instrument === 'INTER' && candidate.overlapExchanges;
+  const sampleNames = new Set(candidate.samples.map(sample => sample.title.trim()));
+  const phases = structuredClone(candidate.workflow ?? []).map(phase => phase.map(row => {
+    const type = actionType(row);
+    if (hasWorkflowSample(type) && (!row.sample.trim() || !sampleNames.has(row.sample.trim()))) {
+      throw new Error(type + ' needs a sample from the Sample table.');
+    }
+    if (['ContrastChange', 'Inject'].includes(type)) {
+      row.wait = true;
+      delete row.overlap;
+    }
+    return row;
+  }));
+  const baseline = inspectPlan({...candidate, actions: phases.flat()});
+  const scheduled = [];
+  const solvent = new Map(candidate.samples.map(sample => [sample.title.trim(), sample.initialContrast?.trim() ?? '']));
+  const pumps = [];
+  let offset = 0;
+  const add = row => {
+    const type = actionType(row);
+    const title = row.sample?.trim();
+    if (type === 'ContrastChange' || type === 'Inject') solvent.set(title, row.contrast ?? row.solution);
+    if (type === 'InjectProtein') solvent.delete(title);
+    if (typeof row.subtitle === 'string' && !row.subtitle.trim()) row.subtitle = solvent.get(title) ?? '';
+    scheduled.push(row);
+  };
+  for (const phase of phases) {
+    const lanes = new Map();
+    phase.forEach((row, position) => {
+      if (!hasWorkflowSample(actionType(row))) {
+        add(row);
+        return;
+      }
+      const valve = sampleValve(candidate, row.sample);
+      if (!lanes.has(valve)) lanes.set(valve, []);
+      lanes.get(valve).push({row, position, valve, minutes: baseline.durations[offset + position]});
+    });
+    offset += phase.length;
+    while (lanes.size) {
+      const heads = [...lanes.values()].map(lane => lane[0]).sort((a,b) => a.position - b.position);
+      const first = heads[0];
+      const pumpAndRun = (pump, run) => actionType(pump.row) === 'ContrastChange' &&
+        actionType(run.row) === 'RunAngles' && differentValve(candidate, pump.row.sample, run.row.sample) &&
+        measurementOutlastsPump(run.minutes, pump.minutes);
+      const partner = overlap && heads.slice(1).find(other => pumpAndRun(first, other) || pumpAndRun(other, first));
+      const consume = step => {
+        const lane = lanes.get(step.valve);
+        lane.shift();
+        if (!lane.length) lanes.delete(step.valve);
+      };
+      if (partner) {
+        const [pump, run] = actionType(first.row) === 'ContrastChange' ? [first, partner] : [partner, first];
+        pumps.push({index: scheduled.length, minutes: pump.minutes});
+        add({...pump.row, wait: false, overlap: true});
+        add(run.row);
+        consume(pump);
+        consume(run);
+      } else {
+        add(first.row);
+        consume(first);
+      }
+    }
+  }
+  const result = inspectPlan({...candidate, actions: scheduled});
+  return {actions: scheduled, result, pumps, saved: Math.max(0, baseline.minutes - result.minutes)};
+}
+
+function invalidateLanePreview() {
+  if (!lanePreview || lanePreview.draft === JSON.stringify(plan)) return;
+  lanePreview = undefined;
+  $('apply-workflow').disabled = true;
+  $('workflow-preview').replaceChildren();
+  $('workflow-status').textContent = 'Workflow changed. Preview the schedule again.';
+}
+
+$('preview-workflow').onclick = () => {
+  lanePreview = undefined;
+  $('apply-workflow').disabled = true;
+  $('workflow-preview').replaceChildren();
+  try {
+    const {actions, result, pumps, saved} = generateLaneSchedule(plan);
+    const timeline = element('div');
+    timeline.className = 'workflow-timeline';
+    const list = element('ol');
+    const checks = analyseWorkflow(actions);
+    const pumpByRow = new Map(pumps.map(pump => [pump.index, pump.minutes]));
+    const main = element('div'), pumping = element('div');
+    main.className = pumping.className = 'workflow-track';
+    let elapsed = 0;
+    const bar = (track, start, duration, row, index) => {
+      if (!(duration > 0)) return;
+      const title = (index + 1) + '. ' + actionType(row) + ' · ' + duration.toFixed(1) + ' min';
+      const segment = element('span', String(index + 1));
+      segment.title = title;
+      segment.style.left = (start / result.minutes * 100) + '%';
+      segment.style.width = (duration / result.minutes * 100) + '%';
+      const hue = sampleHue(row.sample);
+      if (hue !== null) segment.style.setProperty('--sample-hue', hue);
+      track.append(segment);
+    };
+    actions.forEach((row, index) => {
+      const minutes = result.durations[index];
+      const pump = pumpByRow.get(index);
+      const item = element('li');
+      item.append(sampleMarkers([row.sample]), actionType(row) + ' · ', actionSummary(row, true),
+        ' · ' + (pump ? 'Pumps for ' + pump.toFixed(1) + ' min during the next measurement' : minutes.toFixed(1) + ' min'));
+      if (checks[index].warnings.length) item.append(' · Review: ' + checks[index].warnings.join(' '));
+      list.append(item);
+      bar(main, elapsed, minutes, row, index);
+      if (pump) bar(pumping, elapsed, pump, row, index);
+      elapsed += minutes;
+    });
+    timeline.append(element('strong', 'Script'), main, element('strong', 'Overlapping pump'), pumping);
+    $('workflow-preview').append(timeline, list);
+    $('workflow-status').textContent = 'Estimated schedule ' + playbackTime(result.minutes * 60) +
+      ' · Saves ' + playbackTime(saved * 60) + ' · ' + pumps.length + ' overlapping exchange(s)' +
+      (actions.some(row => actionType(row) === 'SetJulabo') ? ' · Excludes bath stabilisation' : '');
+    lanePreview = {actions, draft: JSON.stringify(plan)};
+    $('apply-workflow').disabled = false;
+  } catch (error) {
+    $('workflow-status').textContent = error.message;
+  }
+};
+$('apply-workflow').onclick = () => {
+  invalidateLanePreview();
+  if (!lanePreview) return;
+  plan.actions = lanePreview.actions;
+  renderActions();
+  $('workflow-status').textContent = 'Action list replaced.';
+  selectEditorTab(false);
+  $('tab-actions').focus();
+};
+
 function invalidateConditionPreview() {
   if (!conditionPreview || conditionPreview.draft === JSON.stringify(plan)) return;
   conditionPreview = undefined;
@@ -996,7 +1324,7 @@ function renderContrasts() {
       const oldName = contrast.name;
       contrast.name = value;
       if (oldName.trim()) {
-        for (const action of plan.actions) {
+        for (const action of [...plan.actions, ...(plan.workflow ?? []).flat()]) {
           const key = contrastKey(action);
           if (key && action[key] === oldName) action[key] = value;
         }
@@ -1033,6 +1361,7 @@ function refreshContrastOptions() {
   });
 }
 function renameSample(previous, next) {
+  for (const row of (plan.workflow ?? []).flat()) if (row.sample === previous) row.sample = next;
   for (const row of plan.conditions ?? []) if (row.sample === previous) row.sample = next;
   for (const row of plan.actions) {
     if (row.sample === previous) row.sample = next;
@@ -1162,7 +1491,7 @@ function analyseWorkflow(actions = plan.actions) {
         }
       }
     }
-    if (['Inject', 'ContrastChange', 'SampleLoop'].includes(type) && !noLoopInjection(row)) {
+    if (['Inject', 'InjectProtein', 'ContrastChange', 'SampleLoop'].includes(type) && !noLoopInjection(row)) {
       const name = (row.contrast ?? row.solution ?? '').trim();
       for (const title of targets) {
         measurements.delete(title);
@@ -1197,7 +1526,7 @@ function parameterControl(row, index, [key, label, fallback, kind]) {
   const loop = actionType(row) === 'SampleLoop';
   const injectionField = loop && flow.some(([field]) => field === key);
   const sampleChoice = kind === 'sample' || kind === 'samples';
-  if (sampleChoice || kind === 'contrast' || typeof fallback === 'boolean') {
+  if (sampleChoice || kind === 'contrast' || kind === 'syringe' || typeof fallback === 'boolean') {
     const select = element('select');
     select.setAttribute('aria-label', name);
     if (injectionField) select.dataset.loopInjection = '';
@@ -1209,6 +1538,9 @@ function parameterControl(row, index, [key, label, fallback, kind]) {
       select.className = 'contrast-select';
       if (loop) select.dataset.allowNone = '';
       setContrastOptions(select, row[key]);
+    } else if (kind === 'syringe') {
+      select.append(new Option('Syringe 1', 'SYRINGE_1'), new Option('Syringe 2', 'SYRINGE_2'));
+      select.value = row[key];
     } else {
       for (const value of [true, false]) select.append(new Option(String(value), String(value)));
       select.value = String(row[key]);
@@ -1418,6 +1750,29 @@ document.addEventListener('pointerdown', event => {
 window.addEventListener('resize', () => closeRowMenu());
 
 let bulkEditedActions = new WeakSet();
+function runPairEditor(action, run, runIndex) {
+  const pair = element('div');
+  pair.className = 'pair';
+  const angle = field(`Angle (°), pair ${runIndex + 1}`, run.angle, value => run.angle = value, 'number');
+  const mode = element('select');
+  mode.setAttribute('aria-label', 'Count mode, pair ' + (runIndex + 1));
+  mode.append(new Option('µAh', 'charge'), new Option('Seconds', 'seconds'));
+  mode.value = run.countMode ?? 'charge';
+  const count = field('', '', value => run[mode.value] = value, 'number');
+  const updateCount = () => {
+    count.value = run[mode.value] ?? '';
+    count.setAttribute('aria-label', (mode.value === 'seconds' ? 'Seconds' : 'Charge (µAh)') + ', pair ' + (runIndex + 1));
+  };
+  mode.onchange = () => {
+    run.countMode = mode.value;
+    updateCount();
+    queueCheck();
+  };
+  updateCount();
+  pair.append('Angle (°)', angle, 'Count', mode, count,
+    button('Remove pair', () => action.runs.splice(runIndex, 1), action.runs.length === 1));
+  return pair;
+}
 function renderActions() {
   closeRowMenu();
   clearDrag();
@@ -1494,27 +1849,7 @@ function renderActions() {
       childRow(group, 'Workflow check', detail);
     }
     action.runs?.forEach((run, runIndex) => {
-      const pair = element('div');
-      pair.className = 'pair';
-      const angle = field(`Angle (°), pair ${runIndex + 1}`, run.angle, value => run.angle = value, 'number');
-      const mode = element('select');
-      mode.setAttribute('aria-label', 'Count mode, pair ' + (runIndex + 1));
-      mode.append(new Option('µAh', 'charge'), new Option('Seconds', 'seconds'));
-      mode.value = run.countMode ?? 'charge';
-      const count = field('', '', value => run[mode.value] = value, 'number');
-      const updateCount = () => {
-        count.value = run[mode.value] ?? '';
-        count.setAttribute('aria-label', (mode.value === 'seconds' ? 'Seconds' : 'Charge (µAh)') + ', pair ' + (runIndex + 1));
-      };
-      mode.onchange = () => {
-        run.countMode = mode.value;
-        updateCount();
-        queueCheck();
-      };
-      updateCount();
-      pair.append('Angle (°)', angle, 'Count', mode, count,
-        button('Remove pair', () => action.runs.splice(runIndex, 1), action.runs.length === 1));
-      childRow(group, `Pair ${runIndex + 1}`, pair);
+      childRow(group, `Pair ${runIndex + 1}`, runPairEditor(action, run, runIndex));
     });
     if (action.runs) childRow(group, 'Angles / count', button('Add pair', () => action.runs.push({angle: '', charge: ''})));
     setActionExpanded(action, group, toggle, expanded.has(action));
@@ -1777,7 +2112,12 @@ function checkShape(candidate) {
         typeof row.wait !== 'boolean' || !validRunPairs(row.runs)))) {
     throw new Error('The plan contains malformed measurement conditions.');
   }
-  for (const row of candidate.actions) {
+  if (Object.hasOwn(candidate, 'workflow') && (!Array.isArray(candidate.workflow) ||
+      candidate.workflow.some(phase => !Array.isArray(phase) || phase.some(row =>
+        !isRecord(row) || !workflowTypes.includes(actionType(row)))))) {
+    throw new Error('The plan contains malformed workflow phases.');
+  }
+  for (const row of [...candidate.actions, ...(candidate.workflow ?? []).flat()]) {
     const definition = isRecord(row) && definitions.get(actionType(row));
     if (!definition) throw new Error('Unknown action type');
     for (const [key, label, fallback, kind] of definition.fields) {
@@ -2025,6 +2365,8 @@ function saveDraft() {
 }
 function queueCheck() {
   invalidateConditionPreview();
+  invalidateLanePreview();
+  refreshWorkflowCards();
   saveDraft();
   clearTimeout(ibexTimer);
   clearTimeout(timer);

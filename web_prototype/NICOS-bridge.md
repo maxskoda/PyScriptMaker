@@ -66,3 +66,11 @@ The bridge expects the protocol 23 JSON banner and the loopback login method obs
 The generator adds an exchange when the requested contrast differs from the planned contrast, including when the starting solvent is unknown. It adds a Julabo setpoint action when the requested bath temperature changes. The time estimate excludes bath stabilisation.
 
 On INTER, **Overlap exchanges with other samples** allows the preview to alternate between samples by pairing a ready measurement with another sample’s non-waiting exchange. The measurement goes immediately after the exchange when it is estimated to last strictly longer than the pump time (volume ÷ flow). The optimiser preserves the order of measurements for each sample, requires independent valve numbers, and never crosses a bath setpoint change. Where a suitable measurement is unavailable, the exchange waits. The preview shows both estimates. Charge-based counts use the selected beam current, and the generated sequence relies on those estimates without checking pump readback.
+
+## Build a graphical workflow
+
+Open **Workflow** and add actions to each sample lane. The cards run left to right within their lane. Drag a card by its handle or use its arrow buttons to change the order. Use a new phase to create a hard boundary before shared setup and sample actions. Shared setup runs before the sample lanes in its phase.
+
+Use **InjectProtein** for a solution delivered through Syringe 1 or 2. The label describes the contents in the workflow and the syringe selection is passed to IBEX. Set flow and volume for the installed syringe and sample. The injection waits for completion. Use **Incubate** for a timed hold, and add **ContrastChange** and measurement cards for as many contrasts as required. Incubation adds its full duration to the plan.
+
+On INTER, opt in to exchange overlap to schedule a contrast pump during a longer **RunAngles** measurement on another valve. **Preview schedule** shows the action order, timing and estimated time saved compared with sequential execution. **Replace action list** copies the reviewed sequence into **NR Script**. The diagram is saved with the plan. **Import saved conditions** copies older Conditions plans into the diagram, and the legacy editor is available below it.
