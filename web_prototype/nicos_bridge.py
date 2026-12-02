@@ -56,7 +56,10 @@ def nicos_session(port, user, password):
 
 def nicos_status(port, user, password):
     with nicos_session(port, user, password) as (request, banner, login):
-        status = request("getstatus")
+        return summarize_status(request("getstatus"), banner, login)
+
+
+def summarize_status(status, banner, login):
     if not isinstance(status, dict) or not isinstance(status.get("requests"), list):
         raise NicosError("NICOS returned no queue list.")
     execution = status.get("status")

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import zmq
 
-from nicos_bridge import NicosError, nicos_session
+from nicos_bridge import NicosError, nicos_session, summarize_status
 
 
 def validate_rows(rows):
@@ -89,7 +89,7 @@ class Playback:
 
     def snapshot(self):
         with self.lock:
-            rows = [{key: row[key] for key in ("label", "seconds", "state", "id")} for row in self.rows]
+            rows = [{key: row[key] for key in ("label", "seconds", "state", "id", "name")} for row in self.rows]
             remaining = sum(row["remaining"] for row in self.rows
                             if row["state"] in ("waiting", "sending", "queued", "running"))
             busy = self.worker is not None and self.worker.is_alive()
@@ -105,10 +105,10 @@ class Playback:
                 events.maxmsgsize = 16 * 1024 * 1024
                 events.setsockopt(zmq.SUBSCRIBE, b"ALL")
                 events.connect(f"tcp://127.0.0.1:{self.nicos_args[0] + 1}")
-                with nicos_session(*self.nicos_args) as (request, _, _):
+                with nicos_session(*self.nicos_args) as (request, banner, login):
                     # Let the subscription settle before submitting rows that may finish immediately.
                     time.sleep(0.25)
-                    self.monitor(request, events)
+                    self.monitor(request, events, banner, login)
         except (NicosError, zmq.ZMQError, ValueError) as error:
             with self.lock:
                 if self.active is not None:
@@ -148,18 +148,14 @@ class Playback:
                     elif self.state == "stopping":
                         self.state, self.message = "stopped", "Stopped after the dispatched row."
 
-    def read_status(self, request, now):
+    def read_status(self, request, now, banner, login):
         status = request("getstatus")
-        if not isinstance(status, dict) or not isinstance(status.get("requests"), list):
-            raise NicosError("NICOS did not return the queue status.")
-        codes = status.get("status")
-        if not isinstance(codes, list) or not codes or type(codes[0]) is not int:
-            raise NicosError("NICOS returned an invalid execution state.")
-        code = codes[0]
-        current = status.get("scriptname", "")
+        daemon = summarize_status(status, banner, login)
+        code = daemon["status"][0]
+        current = daemon["script_name"]
         pending = status["requests"]
         with self.lock:
-            self.daemon = dict(code=code, current=current if isinstance(current, str) else "", pending=len(pending))
+            self.daemon = daemon
             row = self.active
             if row is not None:
                 if code >= 0 and current == row["name"]:
@@ -178,16 +174,16 @@ class Playback:
                         row["missing_since"] = now
                     elif now - row["missing_since"] > 3:
                         raise NicosError("NICOS did not confirm the dispatched row's outcome.")
-            return code == -1 and not pending
+            return daemon["status"] == [-1, -1] and not pending
 
-    def monitor(self, request, events):
+    def monitor(self, request, events, banner, login):
         idle = False
         next_poll = 0
         while True:
             self.handle_events(events)
             now = time.monotonic()
             if now >= next_poll:
-                idle = self.read_status(request, now)
+                idle = self.read_status(request, now, banner, login)
                 next_poll = now + 0.75
             row = None
             with self.lock:

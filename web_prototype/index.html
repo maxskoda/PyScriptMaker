@@ -284,7 +284,7 @@ pre { background: #14141c; color: #e8dfef; }
   <section id="nicos-playback" aria-labelledby="playback-heading">
     <div class="toolbar">
       <h2 id="playback-heading">NICOS playback</h2>
-      <button type="button" id="playback-play" disabled>Play</button>
+      <button type="button" id="playback-play" disabled>Queue Action rows</button>
       <button type="button" id="playback-pause" title="Pause after the dispatched row" disabled>Pause</button>
       <button type="button" id="playback-stop" title="Stop after the dispatched row" disabled>Stop</button>
       <button type="button" id="playback-rewind" disabled>Rewind</button>
@@ -2626,7 +2626,7 @@ ibexAutosave.onchange = () => {
   scheduleIbexAutosave();
 };
 $('save-ibex').onclick = () => saveIbex();
-$('test-nicos').onclick = async () => {
+async function readNicosStatus(manual = false) {
   const button = $('test-nicos');
   const status = $('nicos-status');
   const localInstructions = 'Open PyScriptMaker through server.py. Use --nicos-local on NDXINTER or --nicos-bridge on NDLINTER1.';
@@ -2634,8 +2634,9 @@ $('test-nicos').onclick = async () => {
     status.textContent = localInstructions;
     return;
   }
+  if (button.disabled) return;
   button.disabled = true;
-  status.textContent = 'Checking the NICOS queue on NDXINTER…';
+  if (manual) status.textContent = 'Checking the NICOS queue on NDXINTER…';
   try {
     const response = await fetch('/nicos-status', {cache: 'no-store'});
     if (!response.headers.get('Content-Type')?.startsWith('application/json')) {
@@ -2644,15 +2645,23 @@ $('test-nicos').onclick = async () => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
     const idle = result.status[0] === -1 && result.status[1] === -1;
-    const current = idle ? 'Idle' : (result.script_name || 'Execution status ' + result.status[0]);
-    status.textContent = 'Connected · NICOS ' + result.daemon_version + ' · ' + current +
+    const current = idle ? 'Idle' : (result.script_name || 'Execution status ' + result.status.join(', '));
+    const summary = 'NICOS ' + result.daemon_version + ' · ' + current +
       ' · ' + result.pending_count + ' pending' + (result.mode ? ' · ' + result.mode : '');
+    if (status.textContent !== summary) status.textContent = summary;
   } catch (error) {
-    status.textContent = 'Connection test failed. ' + (error instanceof TypeError ? localInstructions : error.message);
+    const summary = 'NICOS queue status unavailable. ' + (error instanceof TypeError ? localInstructions : error.message);
+    if (status.textContent !== summary) status.textContent = summary;
   } finally {
     button.disabled = false;
   }
-};
+}
+$('test-nicos').onclick = () => readNicosStatus(true);
+async function pollNicosStatus() {
+  await readNicosStatus();
+  setTimeout(pollNicosStatus, 3000);
+}
+if ($('nicos-controls').hasAttribute('data-live-queue')) pollNicosStatus();
 $('queue-nicos-test').onclick = async () => {
   const button = $('queue-nicos-test');
   const status = $('nicos-queue-status');
@@ -2678,13 +2687,13 @@ const playControls = ['play', 'pause', 'stop', 'rewind'];
 function updatePlaybackControls() {
   const state = playbackState?.state;
   const enabled = {
-    play: state === 'paused' || (state === 'ready' && !$('export').disabled),
+    play: state === 'paused' || (state === 'ready' && plan.instrument === 'INTER' && !$('export').disabled),
     pause: state === 'playing',
     stop: ['playing', 'pausing', 'paused'].includes(state),
     rewind: playbackState?.can_rewind
   };
   for (const command of playControls) $('playback-' + command).disabled = playbackBusy || !enabled[command];
-  $('playback-play').textContent = state === 'paused' ? 'Play (resume)' : 'Play';
+  $('playback-play').textContent = state === 'paused' ? 'Resume' : 'Queue Action rows';
 }
 function playbackTime(seconds) {
   const rounded = Math.ceil(seconds);
@@ -2695,19 +2704,16 @@ function showPlayback(snapshot) {
   playbackState = snapshot;
   $('playback-status').textContent = snapshot.message;
   const completed = snapshot.rows.filter(row => row.state === 'complete').length;
-  const daemon = snapshot.daemon;
-  const states = {'-2': 'error', '-1': 'idle', 0: 'running', 1: 'paused', 2: 'stopping'};
-  const queue = daemon ? ' · NICOS ' + (states[daemon.code] ?? 'status ' + daemon.code) +
-    ' · ' + daemon.pending + ' pending in NICOS' : '';
   $('playback-progress').textContent = snapshot.rows.length
     ? completed + '/' + snapshot.rows.length + ' rows complete · Est. remaining ' +
-      playbackTime(snapshot.remaining_seconds) + queue
-    : 'Play sends the current plan to NICOS. Pause and Stop take effect after the dispatched row.';
+      playbackTime(snapshot.remaining_seconds)
+    : 'Queue Action rows starts the INTER plan. Pause and Stop take effect after the dispatched row.';
   const details = $('playback-detail');
   if (details.hidden && snapshot.rows.length) details.open = true;
   details.hidden = !snapshot.rows.length;
   const rows = snapshot.rows.map(row => {
-    const item = element('li', row.state + ' · ' + row.label + (row.id ? ' [ID ' + row.id + ']' : ''));
+    const item = element('li', row.state + ' · ' + row.label +
+      (row.id ? ' [ID ' + row.id + ']' : '') + (row.state === 'unconfirmed' ? ' · ' + row.name : ''));
     if (['sending', 'queued', 'running'].includes(row.state)) item.className = 'current';
     return item;
   });
@@ -2715,7 +2721,7 @@ function showPlayback(snapshot) {
   updatePlaybackControls();
 }
 async function readPlayback() {
-  const instructions = 'Playback is available in the local editor on NDXINTER. Open http://127.0.0.1:8765 after starting the updated server.py with --nicos-local.';
+  const instructions = 'To enable Action queueing on NDXINTER, start the local editor with --nicos-local --enable-nicos-queue.';
   if (location.protocol === 'file:') {
     $('playback-status').textContent = instructions;
     return;
@@ -2755,7 +2761,7 @@ async function sendPlayback(command) {
   updatePlaybackControls();
   try {
     const body = command === 'play' && playbackState?.state !== 'paused'
-      ? {command, ...inspectPlan(plan, true)}
+      ? {command, instrument: plan.instrument, ...inspectPlan(plan, true)}
       : {command};
     const response = await fetch('/nicos-playback', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)

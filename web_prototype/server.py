@@ -177,6 +177,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_data(self, status, content, mime):
         self.send_response(status)
         self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
@@ -186,7 +187,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/":
             page = (ROOT / "index.html").read_bytes()
             if self.local_editor():
-                if self.local_nicos is not None:
+                if self.local_nicos is not None or self.bridge is not None:
+                    page = page.replace(b'id="nicos-controls"', b'id="nicos-controls" data-live-queue')
+                if self.playback is not None:
                     page = page.replace(b' id="queue-nicos-test" hidden', b' id="queue-nicos-test"')
                 page = page.replace(b' id="ibex-controls" hidden', b' id="ibex-controls"')
                 if self.ibex_script is not None:
@@ -209,8 +212,12 @@ class Handler(BaseHTTPRequestHandler):
             from nicos_bridge import NicosError, nicos_status
 
             with self.queue_test_lock:
-                if self.playback.snapshot()["session_open"]:
-                    status, result = 409, {"error": "Use the playback status while a plan is active."}
+                snapshot = self.playback.snapshot() if self.playback is not None else None
+                if snapshot is not None and snapshot["session_open"]:
+                    if snapshot["daemon"] is None:
+                        status, result = 503, {"error": "Playback is connecting to NICOS."}
+                    else:
+                        status, result = 200, snapshot["daemon"]
                 else:
                     try:
                         status, result = 200, nicos_status(*self.local_nicos)
@@ -292,8 +299,8 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host")
         if not self.local_editor() or self.headers.get("Origin") != f"http://{host}":
             status, result = 403, {"error": "Open the editor at its loopback address on NDXINTER."}
-        elif self.local_nicos is None:
-            status, result = 404, {"error": "Start server.py with --nicos-local on NDXINTER."}
+        elif self.playback is None:
+            status, result = 404, {"error": "Queue writes require --nicos-local --enable-nicos-queue on NDXINTER."}
         elif not self.queue_test_lock.acquire(blocking=False):
             status, result = 409, {"error": "A queue test is already in progress."}
         else:
@@ -315,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_editor() or (self.command == "POST" and self.headers.get("Origin") != f"http://{host}"):
             status, result = 403, {"error": "Open the local PyScriptMaker editor on NDXINTER."}
         elif self.playback is None:
-            status, result = 404, {"error": "Start server.py with --nicos-local."}
+            status, result = 404, {"error": "Playback requires --nicos-local --enable-nicos-queue on NDXINTER."}
         else:
             try:
                 if self.command == "POST":
@@ -328,9 +335,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(body, dict):
                         raise ValueError("Expected a playback command.")
                     with self.queue_test_lock:
+                        if body.get("command") == "play" and self.playback.snapshot()["state"] == "ready":
+                            if body.get("instrument") != "INTER":
+                                raise ValueError("This NICOS connection only queues INTER plans.")
                         self.playback.control(body.get("command"), body.get("rows"))
                 status, result = 200, self.playback.snapshot()
-            except (ValueError, OverflowError) as error:
+            except (ValueError, OverflowError, RecursionError) as error:
                 status, result = 400, {"error": str(error)}
         self.send_data(status, json.dumps(result, allow_nan=False).encode("utf-8"), "application/json")
 
@@ -388,9 +398,12 @@ if __name__ == "__main__":
     nicos = parser.add_mutually_exclusive_group()
     nicos.add_argument("--nicos-bridge", help="HTTPS origin of the read-only bridge on NDXINTER")
     nicos.add_argument("--nicos-local", action="store_true", help="Test NICOS directly on NDXINTER loopback")
+    parser.add_argument("--enable-nicos-queue", action="store_true", help="Enable local INTER playback and queue tests")
     parser.add_argument("--nicos-port", type=int, default=1301, help="Local NICOS command port")
     parser.add_argument("--nicos-ca", help="Optional PEM CA certificate for the bridge")
     args = parser.parse_args()
+    if args.enable_nicos_queue and not args.nicos_local:
+        parser.error("--enable-nicos-queue requires --nicos-local")
     if args.nicos_local:
         if args.host not in ("127.0.0.1", "localhost"):
             parser.error("--nicos-local requires a loopback editor address")
@@ -409,14 +422,10 @@ if __name__ == "__main__":
         if not user or password is None:
             parser.error("Set PYSCRIPTMAKER_NICOS_USER and PYSCRIPTMAKER_NICOS_PASSWORD.")
         Handler.local_nicos = (args.nicos_port, user, password)
-        try:
+        if args.enable_nicos_queue:
             from nicos_playback import Playback
-        except ModuleNotFoundError as error:
-            if error.name == "nicos_playback":
-                parser.error("Keep the updated nicos_playback.py beside server.py to use --nicos-local")
-            raise
 
-        Handler.playback = Playback(Handler.local_nicos)
+            Handler.playback = Playback(Handler.local_nicos)
     if args.nicos_bridge:
         if args.host not in ("127.0.0.1", "localhost"):
             parser.error("--nicos-bridge requires a loopback editor address")

@@ -1,6 +1,6 @@
 # Test the INTER Script Server connection
 
-The test reads NICOS status and the number of pending requests. It never queues a script. Start IBEX Script Server on NDXINTER first. NICOS should be available there on IPv4 loopback port 1301.
+The queue display refreshes automatically and shows execution status, the current script and the pending count. **Test NICOS connection** refreshes it on demand. Start IBEX Script Server on NDXINTER first. NICOS should be available there on IPv4 loopback port 1301.
 
 ## Local test from the NDXINTER desktop
 
@@ -14,17 +14,23 @@ Set `PYSCRIPTMAKER_NICOS_USER` and `PYSCRIPTMAKER_NICOS_PASSWORD` in that PowerS
 
 Open `http://127.0.0.1:8765` in the browser on the NDXINTER desktop and click **Test NICOS connection**. This mode uses loopback for both the editor and NICOS and requires neither a bridge token nor PEM files. Keep `nicos_bridge.py` beside `server.py`; the editor imports its NICOS client locally.
 
-After connecting, click **Queue two test messages** to submit two print-only requests. Check the IBEX Script Server output for the matching test ID and the messages marked 1/2 and 2/2. This test does not alter instrument settings.
-
 ## Run a plan from NDXINTER
 
-Keep `nicos_playback.py` beside the other program files. Start with `--nicos-local` to enable the buttons in **NICOS playback**. The local NICOS event port immediately follows its command port (normally TCP 1302 if the command port is 1301).
+When running with a simulator or when instrument execution is authorised, start the local editor with queue writes explicitly enabled.
 
-- **Play** snapshots the current plan and sends each action as a named Python request. The next row is held until NICOS confirms completion of the dispatched row and has an idle, empty queue. A SampleLoop stays in a single request.
-- **Pause** lets the dispatched row finish, then holds the remaining rows. **Play (resume)** continues the same snapshot.
+```powershell
+& $python -B .\server.py --port 8765 --nicos-local --enable-nicos-queue
+```
+
+The command and event ports are normally TCP 1301 and 1302 on loopback. Use the editor from the trusted NDXINTER desktop session. The browser sends generated Python to the local editor, which compiles each row and submits it using the authenticated NICOS protocol-23 connection. Treat the editor and imported plans as you would any IBEX script, including reviewing Python in Options. The NDLINTER1 bridge provides live status over HTTPS.
+
+- **Queue Action rows** snapshots the current INTER plan and sends each action as a named Python request. The next row is held until NICOS confirms completion of the dispatched row and has an idle, empty queue. A SampleLoop stays in a single request. NICOS may start processing as soon as it accepts a row.
+- **Pause** lets the dispatched row finish, then holds the remaining rows. **Resume** continues the same snapshot.
 - **Stop** lets the dispatched row finish and cancels rows held by PyScriptMaker. It does not send the global NICOS stop command.
-- **Rewind** clears the run display after playback ends. A subsequent Play starts the current editor plan from row 1.
+- **Rewind** clears the run display after playback ends. Queue Action rows then starts the current editor plan from row 1.
 - **Run rows** shows the snapshot, row state and NICOS request IDs. Remaining time combines the active row's NICOS estimate when available with estimates for later rows.
+
+A non-waiting exchange can continue pumping after its script completes. Pause and Stop govern NICOS requests and leave ongoing pump activity under IBEX control.
 
 Playback advances only after the NICOS completion event. A failed or unconfirmed row stops further dispatch. Check IBEX output before deciding to rewind and run again. Refreshing the browser retains playback while the Python server is running. Closing or restarting that server stops further dispatch; a row already accepted by NICOS can still execute.
 
