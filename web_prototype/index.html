@@ -285,8 +285,9 @@ pre { background: #14141c; color: #e8dfef; }
     <div class="toolbar">
       <h2 id="playback-heading">NICOS playback</h2>
       <button type="button" id="playback-play" disabled>Play</button>
-      <button type="button" id="playback-pause" title="Pause after the dispatched row" disabled>Pause</button>
-      <button type="button" id="playback-stop" title="Stop after the dispatched row" disabled>Stop</button>
+      <button type="button" id="playback-pause" title="Hold pending rows while the running row finishes" disabled>Pause</button>
+      <button type="button" id="playback-stop" title="Cancel pending rows while the running row finishes" disabled>Stop</button>
+      <button type="button" id="playback-apply" disabled>Apply queue changes</button>
       <button type="button" id="playback-rewind" disabled>Rewind</button>
     </div>
     <p id="playback-status" role="status">Checking whether local NICOS playback is available…</p>
@@ -2674,13 +2675,14 @@ $('queue-nicos-test').onclick = async () => {
   }
 };
 let playbackState, playbackBusy = false, playbackRevision = 0;
-const playControls = ['play', 'pause', 'stop', 'rewind'];
+const playControls = ['play', 'pause', 'stop', 'apply', 'rewind'];
 function updatePlaybackControls() {
   const state = playbackState?.state;
   const enabled = {
-    play: state === 'paused' || (state === 'ready' && !$('export').disabled),
-    pause: state === 'playing',
-    stop: ['playing', 'pausing', 'paused'].includes(state),
+    play: (state === 'paused' && playbackState.online) || (state === 'ready' && !$('export').disabled),
+    pause: state === 'playing' && playbackState.online,
+    stop: ['playing', 'pausing', 'paused', 'interrupted'].includes(state) && playbackState.online,
+    apply: ['playing', 'paused', 'pausing'].includes(state) && playbackState.online && !$('export').disabled,
     rewind: playbackState?.can_rewind
   };
   for (const command of playControls) $('playback-' + command).disabled = playbackBusy || !enabled[command];
@@ -2702,20 +2704,22 @@ function showPlayback(snapshot) {
   $('playback-progress').textContent = snapshot.rows.length
     ? completed + '/' + snapshot.rows.length + ' rows complete · Est. remaining ' +
       playbackTime(snapshot.remaining_seconds) + queue
-    : 'Play sends the current plan to NICOS. Pause and Stop take effect after the dispatched row.';
+    : 'Play submits all rows to NICOS. Apply queue changes updates the pending tail.';
   const details = $('playback-detail');
   if (details.hidden && snapshot.rows.length) details.open = true;
   details.hidden = !snapshot.rows.length;
   const rows = snapshot.rows.map(row => {
-    const item = element('li', row.state + ' · ' + row.label + (row.id ? ' [ID ' + row.id + ']' : ''));
-    if (['sending', 'queued', 'running'].includes(row.state)) item.className = 'current';
+    const status = {queued: 'Pending', complete: 'Completed'}[row.state] ??
+      (row.state[0].toUpperCase() + row.state.slice(1));
+    const item = element('li', status + ' · ' + row.label + (row.id ? ' [ID ' + row.id + ']' : ''));
+    if (row.state === 'running') item.className = 'current';
     return item;
   });
   $('playback-rows').replaceChildren(...rows);
   updatePlaybackControls();
 }
 async function readPlayback() {
-  const instructions = 'Playback is available in the local editor on NDXINTER. Open http://127.0.0.1:8765 after starting the updated server.py with --nicos-local.';
+  const instructions = 'Playback is available in the local editor on NDXINTER. Start server.py with --nicos-local and open its loopback address.';
   if (location.protocol === 'file:') {
     $('playback-status').textContent = instructions;
     return;
@@ -2754,7 +2758,7 @@ async function sendPlayback(command) {
   playbackRevision++;
   updatePlaybackControls();
   try {
-    const body = command === 'play' && playbackState?.state !== 'paused'
+    const body = command === 'apply' || (command === 'play' && playbackState?.state !== 'paused')
       ? {command, ...inspectPlan(plan, true)}
       : {command};
     const response = await fetch('/nicos-playback', {

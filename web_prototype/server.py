@@ -416,7 +416,10 @@ if __name__ == "__main__":
                 parser.error("Keep the updated nicos_playback.py beside server.py to use --nicos-local")
             raise
 
-        Handler.playback = Playback(Handler.local_nicos)
+        try:
+            Handler.playback = Playback(Handler.local_nicos)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"Cannot open the NICOS playback journal: {error}")
     if args.nicos_bridge:
         if args.host not in ("127.0.0.1", "localhost"):
             parser.error("--nicos-bridge requires a loopback editor address")

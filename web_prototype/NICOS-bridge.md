@@ -20,13 +20,12 @@ After connecting, click **Queue two test messages** to submit two print-only req
 
 Keep `nicos_playback.py` beside the other program files. Start with `--nicos-local` to enable the buttons in **NICOS playback**. The local NICOS event port immediately follows its command port (normally TCP 1302 if the command port is 1301).
 
-- **Play** snapshots the current plan and sends each action as a named Python request. The next row is held until NICOS confirms completion of the dispatched row and has an idle, empty queue. A SampleLoop stays in a single request.
-- **Pause** lets the dispatched row finish, then holds the remaining rows. **Play (resume)** continues the same snapshot.
-- **Stop** lets the dispatched row finish and cancels rows held by PyScriptMaker. It does not send the global NICOS stop command.
-- **Rewind** clears the run display after playback ends. A subsequent Play starts the current editor plan from row 1.
-- **Run rows** shows the snapshot, row state and NICOS request IDs. Remaining time combines the active row's NICOS estimate when available with estimates for later rows.
+- **Play** submits the current plan as separate named NICOS requests, one per action row. A SampleLoop stays in a single request. NICOS can keep running accepted rows after PyScriptMaker exits.
+- **Run rows** shows each request's state and ID. PyScriptMaker keeps a local journal under `~/.pyscriptmaker`, keyed by the NICOS command port. On restart it queries NICOS for running and pending rows, and checks its recent log for completion markers. Rows with insufficient evidence show **Unknown**.
+- To change pending rows, edit the NR Script and click **Apply queue changes**. Keep the running and completed prefix unchanged. PyScriptMaker retains the unchanged queue prefix, removes the affected pending tail by request ID, and appends the replacement in order. Other operators' requests stay in the queue and may run before the replacement. If a row starts during the edit or a request is unconfirmed, check IBEX before retrying.
+- **Pause** dequeues this plan's pending rows and holds them locally. The running row can finish. **Play (resume)** submits the held rows again. **Stop** cancels this plan's pending rows while letting the running row finish. **Rewind** clears the run display so Play can submit a new plan from row 1.
 
-Playback advances only after the NICOS completion event. A failed or unconfirmed row stops further dispatch. Check IBEX output before deciding to rewind and run again. Refreshing the browser retains playback while the Python server is running. Closing or restarting that server stops further dispatch; a row already accepted by NICOS can still execute.
+Each generated request checks that its predecessor returned normally before executing instrument commands. A pump started with `wait=False` can still be running after its script returns. The existing workflow timing checks still apply. The journal stores one run per NICOS command port and does not resubmit anything on restart. A partially acknowledged submission needs review in IBEX.
 
 ## Remote test from NDLINTER1
 
