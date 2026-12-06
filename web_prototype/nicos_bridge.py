@@ -2,6 +2,7 @@
 import argparse
 import hmac
 import json
+import math
 import os
 import ssl
 from contextlib import contextmanager, suppress
@@ -74,6 +75,26 @@ def nicos_status(port, user, password):
         "pending_count": len(status["requests"]),
     }
 
+
+
+def nicos_alignment(port, user, password):
+    blocks = ("HEIGHT", "PSI", "PHI", "THETA")
+    # The browser cannot supply the expression or block names.
+    expression = (
+        "{block.lower(): __import__('genie_python.genie', fromlist=['cget'])"
+        f".cget(block)['value'] for block in {blocks!r}}}"
+    )
+    with nicos_session(port, user, password) as (request, _, _):
+        status = request("getstatus")
+        if not isinstance(status, dict) or status.get("status") != [-1, -1] or status.get("requests") != []:
+            raise NicosError("Wait until NICOS is idle with an empty queue before reading alignment.")
+        result = request("eval", [expression, False])
+    if not isinstance(result, dict) or any(
+        type(result.get(block.lower())) not in (int, float) or not math.isfinite(result[block.lower()])
+        for block in blocks
+    ):
+        raise NicosError("Could not read finite values for HEIGHT, PSI, PHI and THETA.")
+    return result
 
 def queue_print_test(port, user, password):
     label = "PyScriptMaker queue test " + uuid4().hex[:8]

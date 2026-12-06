@@ -73,3 +73,9 @@ Open **Workflow** and add actions to each sample lane. The cards run left to rig
 Use **InjectProtein** for a solution delivered through Syringe 1 or 2. The label describes the contents in the workflow and the syringe selection is passed to IBEX. Set flow and volume for the installed syringe and sample. The injection waits for completion. Use **Incubate** for a timed hold, and add **ContrastChange** and measurement cards for as many contrasts as required. Incubation adds its full duration to the plan.
 
 On INTER, opt in to exchange overlap to schedule a contrast pump from **Inject** or **ContrastChange** during a longer **RunAngles** measurement on another valve. **Preview schedule** shows the action order, timing and estimated time saved compared with sequential execution. **Replace action list** copies the reviewed sequence into **NR Script**. The diagram is saved with the plan. **Import saved conditions** copies older Conditions plans into the diagram, and the legacy editor is available below it.
+
+## Capture sample alignment on INTER
+
+After manually aligning the sample and letting the axes settle, click **Read alignment** in the matching Sample table row. Start the editor on NDXINTER with `--nicos-local` and wait for an idle, empty NICOS queue. The button reads `HEIGHT`, `PSI`, `PHI`, and `THETA` without moving any axes. It fills Height and Psi offset from their readbacks and Phi offset as `PHI - THETA`. The row selection identifies where to store the result. Verify that the selected sample is physically in the aligned position before reading.
+
+You can also enter a Phi offset directly or as a difference, such as `0.723-0.7`.

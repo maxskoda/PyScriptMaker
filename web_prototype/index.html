@@ -160,6 +160,8 @@ tbody:nth-of-type(even) .parent-row, #samples tr:nth-child(even) { background: #
 #samples input { width: 100%; padding-inline: 3px; border-color: transparent; background: transparent; }
 #samples input:focus { background: white; }
 #samples input[type=text] { width: 122px; }
+#samples input[data-generator-key="phi_offset"] { width: 88px; }
+#sample-alignment-status:not(:empty) { padding: 3px 8px; }
 #samples input[type=number] { width: 54px; appearance: textfield; }
 #samples input[type=number]::-webkit-inner-spin-button { appearance: none; }
 #message:not(:empty) { padding-top: 5px; }
@@ -363,6 +365,7 @@ pre { background: #14141c; color: #e8dfef; }
   <div class="reference-tables">
   <section aria-labelledby="samples-heading">
     <div class="toolbar"><button id="toggle-samples" class="icon-button" aria-controls="samples-panel" aria-expanded="true" aria-label="Collapse sample table" title="Collapse sample table">▾</button><h2 id="samples-heading">Sample table</h2><button id="add-sample">Add sample</button></div>
+    <p id="sample-alignment-status" role="status" hidden></p>
     <div id="samples-panel" class="viewport samples-viewport">
       <table id="sample-table" aria-labelledby="samples-heading">
         <thead><tr id="sample-headings"></tr></thead><tbody id="samples"></tbody>
@@ -686,7 +689,7 @@ function render() {
     }));
     for (const [key, label] of geometry) {
       const input = field(`Sample ${index + 1} ${label}`, sample[key] ?? '',
-        value => sample[key] = value, 'number');
+        value => sample[key] = value, key === 'phi_offset' ? 'text' : 'number');
       input.dataset.generatorKey = key;
       cell(row, input);
     }
@@ -694,10 +697,19 @@ function render() {
       plan.samples.splice(index, 1);
       renameSample(sample.title, '');
     });
-    cell(row, remove);
+    const capture = element('button', 'Read alignment');
+    capture.type = 'button';
+    capture.dataset.readAlignment = '';
+    capture.setAttribute('aria-label', `Read alignment for sample ${index + 1}`);
+    capture.onclick = () => readSampleAlignment(sample);
+    const tools = element('div');
+    tools.className = 'tools';
+    tools.append(capture, remove);
+    cell(row, tools);
     return row;
   }));
   refreshGeneratorHints();
+  updateAlignmentButtons();
   renderContrasts();
   renderConditions();
   renderActions();
@@ -1318,7 +1330,8 @@ function refreshGeneratorHints() {
   for (const input of $('samples').querySelectorAll('[data-generator-key]')) {
     const inherited = defaults.get(input.dataset.generatorKey);
     input.placeholder = inherited;
-    input.title = 'Leave blank to inherit the generator default (' + inherited + ')';
+    const hint = 'Leave blank to inherit the generator default (' + inherited + ')';
+    input.title = input.dataset.generatorKey === 'phi_offset' ? 'Enter an offset or PHI - THETA. ' + hint : hint;
   }
 }
 function renderContrasts() {
@@ -1869,11 +1882,27 @@ const instrumentRates = new Map([
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+const decimalLiteral = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i;
+const decimalNumber = new RegExp('^' + decimalLiteral.source + '$', 'i');
+const phiDifference = new RegExp('^(' + decimalLiteral.source + ')\\s*-\\s*(' + decimalLiteral.source + ')$', 'i');
 function number(value, label) {
-  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
-  if (typeof value === 'string' && decimal.test(value.trim())) value = Number(value);
+  if (typeof value === 'string' && decimalNumber.test(value.trim())) value = Number(value);
   if (!Number.isFinite(value)) throw new Error(label + ' must be a finite number');
   return value;
+}
+function sampleSetting(key, value, label) {
+  if (key !== 'phi_offset') return number(value, label);
+  if (typeof value === 'string') {
+    const text = value.trim();
+    const match = phiDifference.exec(text);
+    if (match) {
+      const phi = number(match[1], label), theta = number(match[2], label);
+      number(phi - theta, label);
+      return '(' + phi + ' - ' + theta + ')';
+    }
+    if (!decimalNumber.test(text)) throw new Error(label + ' must be a number or a PHI - THETA difference');
+  }
+  return number(value, label);
 }
 function bulkActionTypes(operation) {
   return [...definitions].filter(([, definition]) => operation === 'count'
@@ -2317,7 +2346,7 @@ function inspectPlan(candidate, forPlayback = false) {
     if (!title || names.has(title)) throw new Error('Sample ' + (index + 1) + ' needs a unique, non-empty title');
     names.set(title, name);
     const settings = geometry.filter(([key]) => sample[key] !== '' && sample[key] != null)
-      .map(([key]) => key + '=' + number(sample[key], 'Sample ' + (index + 1) + ' ' + key));
+      .map(([key]) => key + '=' + sampleSetting(key, sample[key], 'Sample ' + (index + 1) + ' ' + key));
     const args = ['title=' + pythonString(title), ...settings];
     lines.push('    ' + name + ' = samples.new_sample(' + args.join(', ') + ')');
   });
@@ -2443,6 +2472,7 @@ function download(name, content, type) {
 }
 $('instrument').onchange = event => {
   plan.instrument = event.target.value;
+  updateAlignmentButtons();
   $('overlap-exchanges').disabled = plan.instrument !== 'INTER';
   queueCheck();
 };
@@ -2553,6 +2583,46 @@ tableDivider.onkeydown = event => {
   resizeTables(share + (event.key === 'ArrowLeft' ? -2 : 2));
 };
 $('export').onclick = () => download('reflectometry.py', source, 'text/x-python');
+const alignmentStatus = $('sample-alignment-status');
+let readingAlignment = false;
+function updateAlignmentButtons() {
+  const reason = alignmentStatus.hidden ? 'Start PyScriptMaker with --nicos-local on NDXINTER.'
+    : plan.instrument !== 'INTER' ? 'Alignment readback is available for INTER.' : '';
+  for (const button of $('samples').querySelectorAll('[data-read-alignment]')) {
+    button.disabled = Boolean(reason) || readingAlignment;
+    button.title = reason || 'Read HEIGHT, PSI, PHI and THETA for the aligned sample';
+  }
+}
+async function readSampleAlignment(sample) {
+  if (readingAlignment || alignmentStatus.hidden || plan.instrument !== 'INTER') return;
+  const startingValues = [sample.title, sample.height_offset, sample.psi_offset, sample.phi_offset];
+  readingAlignment = true;
+  updateAlignmentButtons();
+  alignmentStatus.textContent = 'Reading alignment for ' + sample.title + '…';
+  try {
+    const response = await fetch('/nicos-alignment', {method: 'POST'});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    if (!plan.samples.includes(sample) || plan.instrument !== 'INTER' ||
+        [sample.title, sample.height_offset, sample.psi_offset, sample.phi_offset]
+          .some((value, index) => value !== startingValues[index])) {
+      throw new Error('The sample changed during readback. Read alignment again.');
+    }
+    if (![result.height, result.psi, result.phi, result.theta].every(Number.isFinite)) {
+      throw new Error('NICOS did not return all four finite alignment values.');
+    }
+    const phi = result.phi + ' - ' + result.theta;
+    sampleSetting('phi_offset', phi, 'Phi offset');
+    Object.assign(sample, {height_offset: result.height, psi_offset: result.psi, phi_offset: phi});
+    alignmentStatus.textContent = 'Alignment copied to ' + sample.title + '.';
+    render();
+  } catch (error) {
+    alignmentStatus.textContent = error.message;
+  } finally {
+    readingAlignment = false;
+    updateAlignmentButtons();
+  }
+}
 const ibexPath = $('ibex-path');
 const ibexAutosave = $('ibex-autosave');
 const ibexPathKey = 'pyscriptmaker.ibex-script-path';

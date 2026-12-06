@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import os
+import re
 import ssl
 import stat
 import tempfile
@@ -31,6 +32,18 @@ def number(value, label):
         pass
     raise ValueError(f"{label} must be a finite number")
 
+
+
+_DECIMAL = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_PHI_DIFFERENCE = re.compile(rf"({_DECIMAL})\s*-\s*({_DECIMAL})")
+
+
+def sample_setting(field, value, label):
+    if field == "phi_offset" and isinstance(value, str):
+        match = _PHI_DIFFERENCE.fullmatch(value.strip())
+        if match:
+            return number(number(match[1], label) - number(match[2], label), label)
+    return number(value, label)
 
 def import_legacy(plan):
     samples = []
@@ -105,7 +118,7 @@ def inspect_plan(plan):
             raise ValueError(f"Sample {index} needs a unique, non-empty title")
         name = names[title] = f"sample_{index}"
         settings = ", ".join(
-            f"{field}={number(sample.get(field, default), f'Sample {index} {field}')!r}"
+            f"{field}={sample_setting(field, sample.get(field, default), f'Sample {index} {field}')!r}"
             for field, default in zip(FIELDS, DEFAULTS)
         )
         lines.append(f"    {name} = samples.new_sample(title={title!r}, {settings})")
@@ -188,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.local_editor():
                 if self.local_nicos is not None:
                     page = page.replace(b' id="queue-nicos-test" hidden', b' id="queue-nicos-test"')
+                    page = page.replace(b' id="sample-alignment-status" role="status" hidden',
+                                        b' id="sample-alignment-status" role="status"')
                 page = page.replace(b' id="ibex-controls" hidden', b' id="ibex-controls"')
                 if self.ibex_script is not None:
                     default = escape(str(self.ibex_script), quote=True).encode("utf-8")
@@ -251,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/nicos-queue-test":
             self.queue_nicos_test()
             return
+        if url.path == "/nicos-alignment":
+            self.read_nicos_alignment()
+            return
         if url.path == "/nicos-playback":
             self.playback_request()
             return
@@ -287,6 +305,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.server_port == 80:
             local_hosts.update(("localhost", "127.0.0.1"))
         return self.server.server_address[0] == "127.0.0.1" and self.headers.get("Host") in local_hosts
+
+    def read_nicos_alignment(self):
+        host = self.headers.get("Host")
+        if not self.local_editor() or self.headers.get("Origin") != f"http://{host}":
+            status, result = 403, {"error": "Open the local PyScriptMaker editor on NDXINTER."}
+        elif self.local_nicos is None:
+            status, result = 404, {"error": "Start server.py with --nicos-local on NDXINTER."}
+        elif not self.queue_test_lock.acquire(blocking=False):
+            status, result = 409, {"error": "A NICOS queue operation is in progress. Try again when it finishes."}
+        else:
+            from nicos_bridge import NicosError, nicos_alignment
+
+            try:
+                status, result = 200, nicos_alignment(*self.local_nicos)
+            except NicosError as error:
+                status, result = 502, {"error": str(error)}
+            finally:
+                self.queue_test_lock.release()
+        self.send_data(status, json.dumps(result, allow_nan=False).encode("utf-8"), "application/json")
 
     def queue_nicos_test(self):
         host = self.headers.get("Host")
